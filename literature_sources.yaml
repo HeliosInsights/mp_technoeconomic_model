@@ -1,0 +1,525 @@
+# Literature Knowledge Base
+# Stores all claims/parameters with source attribution
+# Format: parameter_id → claim, sources, metadata
+
+version: "1.0"
+last_updated: "2026-07-29"
+schema: "literature-v1"
+
+parameters:
+  # Example: Hydrogen production cost
+  hydrogen_production_cost:
+    name: "Hydrogen production cost (electrolysis)"
+    value: 3.00
+    unit: "USD/kg"
+    value_range: [2.5, 5.0]
+    description: "Levelized cost of hydrogen from PEM electrolysis at utility scale"
+    sources:
+      - pdf: "example_Smith_2023.pdf"
+        page: 42
+        section: "Cost Analysis"
+        quote: "PEM electrolysis costs range from 2.5-5.0 USD/kg"
+        extracted: true
+        confidence: "high"
+      - pdf: "example_Jones_2022.pdf"
+        page: 18
+        section: "Economic Modeling"
+        quote: "Our analysis shows..."
+        extracted: true
+        confidence: "medium"
+    notes: "Baseline from 2023 study; ranges account for 2022-2024 market data"
+    category: "energy"
+    model_parameter: "PRICE_HYDROGEN_USD_PER_KG"
+    last_reviewed: "2026-06-10"
+
+  electricity_price:
+    name: "Electricity price"
+    value: 0.08
+    unit: "USD/kWh"
+    value_range: [0.05, 0.12]
+    description: "Average industrial electricity price"
+    sources:
+      - pdf: "example_utility_report_2023.pdf"
+        page: 5
+        section: "Pricing"
+        quote: "Industrial rates average 0.08 USD/kWh"
+        extracted: true
+        confidence: "high"
+    category: "commodity"
+    model_parameter: "PRICE_ELECTRICITY_USD_PER_KWH"
+    last_reviewed: "2026-06-10"
+
+  # Add more parameters here
+  capex_installation_multiplier:
+    name: "CAPEX installation multiplier"
+    value: 1.3
+    unit: "multiplier"
+    description: "Multiplier applied to reactor CAPEX for installation labor and equipment"
+    sources:
+      - pdf: "example_chemical_eng_2022.pdf"
+        page: 112
+        section: "Cost Estimation"
+        quote: "Installation costs typically add 30% to equipment costs"
+        extracted: true
+        confidence: "high"
+    category: "economics"
+    model_parameter: "CAPEX_INSTALLATION_MULTIPLIER"
+    last_reviewed: "2026-06-10"
+
+  # ==========================================================================
+  # VERIFIED ENTRIES — added 2026-07-29 from the CAPEX benchmark review.
+  # Everything above this line is placeholder/example data.
+  # ==========================================================================
+
+  bfbof_lcos_australia:
+    name: "BF-BOF levelised cost of steel — Australia"
+    value: 536
+    unit: "USD/t crude steel"
+    value_range: [493, 536]
+    description: >-
+      Levelised cost of steel for the conventional blast furnace / basic oxygen
+      furnace route in AUSTRALIA. Country-specific: the global/US-weighted figure
+      commonly quoted is ~450 USD/t, and using it understated the benchmark by
+      86 USD/t, inflating the reported green premium by the same amount.
+    sources:
+      - pdf: "transition_asia_green_steel_economics_2024.pdf"
+        page: 1
+        section: "Australia factsheet"
+        quote: "BF-BOF (traditional): $536/ton"
+        extracted: true
+        confidence: "high"
+    notes: >-
+      Same source gives H2-DRI-EAF at 516 USD/t with 1.0 USD/kg H2, and 527 USD/t
+      with 2.0 USD/kg H2 plus a 30 USD/t CO2 price; cost parity with BF-BOF at
+      1.3 USD/kg H2 with no carbon price. Caveat: Whyalla's own BF-BOF entered
+      voluntary administration, so it was not competitive at this or any price —
+      the real counterfactual for that asset was closure, not a viable BF-BOF.
+    category: "economics"
+    model_parameter: "PRICE_BFBOF_STEEL_USD_PER_TONNE"
+    last_reviewed: "2026-07-29"
+
+  capex_scale_exponent:
+    name: "Process-plant CAPEX scale exponent (Williams' law)"
+    value: 0.65
+    unit: "dimensionless"
+    value_range: [0.61, 0.71]
+    description: >-
+      Exponent n in C2 = C1 * (S2/S1)^n for process-plant capital. Applies to the
+      MP pyrolysis reactor, DRI shaft and EAF. Modular technologies (renewables,
+      TES) are excluded and stay linear — a 500 MW solar farm is five 100 MW farms.
+    sources:
+      - pdf: "hazer_kbr_commercial_design_2026.pdf"
+        page: 1
+        section: "Commercial-scale process design package"
+        quote: "commercial-scale design enabling global deployment, 30 ktpa hydrogen module"
+        extracted: true
+        confidence: "high"
+      - pdf: "gemini_whyalla_capex_assessment_2026.pdf"
+        page: 5
+        section: "Hazer Commercial Pyrolysis Plant Module"
+        quote: "a 30 ktpa to 50 ktpa commercial hydrogen facility requires AUD 220 million to AUD 350 million"
+        extracted: true
+        confidence: "medium"
+      - pdf: "gemini_whyalla_capex_assessment_2026.pdf"
+        page: 4
+        section: "Brownfield EAF Meltshop Module"
+        quote: "The contract capital expenditure for the EAF package was established between AUD 485 million and AUD 500 million"
+        extracted: true
+        confidence: "high"
+    notes: >-
+      Two independent anchors. (1) Hazer/KBR PDP: our 8,500 USD/t H2 at 6.1 kt/yr
+      versus 4,600-4,833 USD/t at 30-50 kt/yr implies n = 0.65-0.71. (2) Danieli /
+      Liberty Whyalla EAF contract: our 600 USD/t at 100 kt versus 203 USD/t at
+      1.6 Mt implies n = 0.61. Do NOT fit through Hazer's 100 tpa CDP point
+      (A$17-22M) — that spans demonstration to commercial and implies n = 0.43,
+      which is learning and design change, not scaling.
+    category: "economics"
+    model_parameter: "CAPEX_SCALE_EXPONENT"
+    last_reviewed: "2026-07-29"
+
+  capex_eaf_meltshop:
+    name: "EAF meltshop CAPEX — commercial scale"
+    value: 203
+    unit: "USD/t annual steel capacity"
+    value_range: [200, 320]
+    description: >-
+      Turn-key EAF meltshop capital at ~1.6 Mtpa. The point value is a SIGNED
+      CONTRACT for the Whyalla site, which is stronger evidence than any benchmark
+      table; the range is the wider published benchmark band.
+    sources:
+      - pdf: "gemini_whyalla_capex_assessment_2026.pdf"
+        page: 4
+        section: "Brownfield EAF Meltshop Module"
+        quote: "Liberty Steel contracted Danieli to supply a 160-tonne, 1.5 to 1.6 Mtpa capacity Electric Arc Furnace"
+        extracted: true
+        confidence: "high"
+      - pdf: "gemini_whyalla_capex_assessment_2026.pdf"
+        page: 2
+        section: "Capital benchmark table"
+        quote: "Electric Arc Furnace (EAF) Meltshop: $200 - $320 / t Steel"
+        extracted: true
+        confidence: "medium"
+    notes: >-
+      A$485-500M at 0.66 AUD/USD over 1.6 Mtpa = US$200-206/t. Cross-check:
+      Marcegaglia Mistral, EUR 1.0bn for 2.0 Mtpa EAF + slab caster + hot strip
+      mill = ~550 USD/t, i.e. a whole meltshop plus rolling. Our model rate of
+      600 USD/t is calibrated at 100 kt and scales to ~227 USD/t at 1.6 Mt.
+    category: "economics"
+    model_parameter: "capex_eaf_usd_m_per_kt_steel"
+    last_reviewed: "2026-07-29"
+
+  capex_dri_shaft:
+    name: "DRI shaft furnace CAPEX — commercial scale"
+    value: 217
+    unit: "USD/t annual DRI capacity"
+    value_range: [217, 600]
+    description: >-
+      Direct-reduction shaft capital at ~1.8 Mtpa. Wide range because the sources
+      disagree and their scope basis is not stated.
+    sources:
+      - pdf: "gemini_whyalla_capex_assessment_2026.pdf"
+        page: 5
+        section: "Direct Reduced Iron Shaft Plant Module"
+        quote: "A 1.8 Mtpa Direct Reduction Plant requires a capital expenditure estimated at AUD 593 million"
+        extracted: true
+        confidence: "medium"
+      - pdf: "gemini_whyalla_capex_assessment_2026.pdf"
+        page: 2
+        section: "Capital benchmark table"
+        quote: "Direct Reduced Iron (DRI) Shaft Furnace: $350 - $600 / t DRI"
+        extracted: true
+        confidence: "low"
+    notes: >-
+      CONFLICT, unresolved. The source's own Whyalla line (A$593M / 1.8 Mtpa =
+      US$217/t) sits 38 percent BELOW its own stated benchmark band of
+      350-600 USD/t, with no explanation. Neither figure declares whether it is
+      equipment-only, installed, or turn-key, and that distinction alone spans
+      2.5-4x. Treat as a bracket, not a calibration, until the scope basis is
+      pinned. Our model rate of 800 USD/t at 100 kt scales to ~293 USD/t at 1.8 Mt.
+    category: "economics"
+    model_parameter: "capex_dri_usd_m_per_kt_dri"
+    last_reviewed: "2026-07-29"
+
+  capex_methane_pyrolysis:
+    name: "Methane pyrolysis plant CAPEX — commercial module"
+    value: 4717
+    unit: "USD/t annual H2 capacity"
+    value_range: [3500, 5500]
+    description: >-
+      Hazer-process pyrolysis plant capital for the 30-50 ktpa commercial module
+      designed with KBR.
+    sources:
+      - pdf: "hazer_kbr_commercial_design_2026.pdf"
+        page: 1
+        section: "Process Design Package"
+        quote: "commercial-scale design enabling global deployment"
+        extracted: true
+        confidence: "high"
+      - pdf: "gemini_whyalla_capex_assessment_2026.pdf"
+        page: 5
+        section: "Hazer Commercial Pyrolysis Plant Module"
+        quote: "a 30 ktpa to 50 ktpa commercial hydrogen facility requires AUD 220 million to AUD 350 million"
+        extracted: true
+        confidence: "medium"
+      - pdf: "gemini_whyalla_capex_assessment_2026.pdf"
+        page: 2
+        section: "Capital benchmark table"
+        quote: "Methane Pyrolysis Plant (Hazer Process): $3,500 - $5,500 / t H2"
+        extracted: true
+        confidence: "medium"
+      - pdf: "hazer_cdp_fid_2020.pdf"
+        page: 1
+        section: "Final investment decision"
+        quote: "Commercial Demonstration Project capex budget approved"
+        extracted: true
+        confidence: "high"
+    notes: >-
+      A$220-350M at 0.66 over 30-50 ktpa = 4,620-4,840 USD/t.
+      BACK-TESTED 2026-07-29 at the module's own design scale: with the scale
+      exponent applied, the model gives 4,867 USD/t H2 at exactly 30 ktpa — about
+      3 percent ABOVE the KBR range, i.e. marginally conservative and essentially
+      on the engineering estimate. No rate change needed. (An earlier note here
+      suggested raising the rate; that was computed against an arbitrary 40 ktpa
+      midpoint rather than the PDP's stated 30 ktpa, and is superseded.)
+      On a 100 percent H2 basis one 30 ktpa module supports ~492 kt/yr steel.
+    category: "economics"
+    model_parameter: "capex_mp_reactor_usd_m_per_kt_h2"
+    last_reviewed: "2026-07-29"
+
+  pyrolysis_energy_intensity:
+    name: "Methane pyrolysis electrical energy intensity"
+    value: 9.0
+    unit: "kWh_e/kg H2"
+    value_range: [8.0, 10.0]
+    description: >-
+      All-electric energy intensity of the Hazer process, versus 50-60 kWh/kg for
+      water electrolysis. The model derives 9.9 kWh/kg from first principles
+      (NASA-polynomial reaction enthalpy, TES round-trip, PSA, site aux and H2
+      delivery compression) and lands inside this independently stated band.
+    sources:
+      - pdf: "gemini_whyalla_capex_assessment_2026.pdf"
+        page: 7
+        section: "Methane Pyrolysis vs Water Electrolysis"
+        quote: "the Hazer Process requires only 8 to 10 kilowatt-hours per kilogram of hydrogen"
+        extracted: true
+        confidence: "high"
+    notes: >-
+      Strongest independent validation of the model's energy balance: derived
+      bottom-up, matches a figure assembled from Hazer's own disclosures.
+    category: "energy"
+    model_parameter: "hazer_energy_intensity_kwh_per_kg_h2"
+    last_reviewed: "2026-07-29"
+
+  santos_whyalla_gas_contract:
+    name: "Santos gas supply to Whyalla — volume and term"
+    value: 20
+    unit: "PJ/yr"
+    value_range: [20, 20]
+    description: >-
+      Binding 10-year gas supply agreement with the South Australian Government,
+      200 PJ total, from 1 March 2030, delivered ex-Moomba with indexed pricing
+      and a prepayment structure. Finalised 5 July 2026.
+    sources:
+      - pdf: "santos_200pj_sa_agreement_2026.pdf"
+        page: 1
+        section: "Announcement"
+        quote: "200PJ of gas over 10 years from 2030"
+        extracted: true
+        confidence: "high"
+    notes: >-
+      PRICE IS NOT DISCLOSED. Triangulated from Climate Energy Finance's estimate
+      of A$1.7-2.0bn total taxpayer exposure less ~A$0.5bn pipeline capex, over
+      200 PJ, against an SA delivered gas price of 13 USD/GJ: implies a
+      subsidised delivered price of roughly 5.50-7.00 USD/GJ. The model default of
+      6.5 USD/GJ sits mid-band. Defensible as a SUBSIDISED Whyalla-specific price;
+      NOT defensible as an unsubsidised market price — ACCC has producer offers
+      for 2026 supply at 13.12-13.55 USD/GJ. The counterparty is the SA
+      Government, not the steelworks, so the on-sell price is a separate and
+      undisclosed political decision.
+    category: "commodity"
+    model_parameter: "ng_price_usd_per_gj"
+    last_reviewed: "2026-07-29"
+
+  australian_gas_contract_price:
+    name: "East coast Australian gas — producer contract offers"
+    value: 13.55
+    unit: "USD/GJ"
+    value_range: [13.0, 15.0]
+    description: >-
+      Prices offered by producers under long-term contracts for 2026 supply.
+      The unsubsidised market reference against which any Whyalla gas subsidy
+      should be measured.
+    sources:
+      - pdf: "accc_east_coast_gas_q1_2026.pdf"
+        page: 1
+        section: "Media release"
+        quote: "contract prices for 2026 increased by an average of 4 per cent, to $13.55 per gigajoule"
+        extracted: true
+        confidence: "high"
+    notes: >-
+      Contracted gas has been steady around 13-15 USD/GJ since falling from the
+      2022-23 peak. Middle East producers pay ~2.20 USD/GJ and North America
+      ~3.00 USD/GJ — that gap is the competitiveness problem the subsidy exists
+      to close.
+    category: "commodity"
+    model_parameter: "ng_price_usd_per_gj"
+    last_reviewed: "2026-07-29"
+
+claims:
+  # Broader claims (e.g., efficiency assumptions, process viability)
+  methane_pyrolysis_conversion:
+    claim: "Methane pyrolysis can achieve >90% conversion with hematite catalysts at optimal conditions"
+    description: "Technical feasibility claim for methane pyrolysis process"
+    sources:
+      - pdf: "example_pyrolysis_review_2023.pdf"
+        page: 34
+        section: "Results"
+        quote: "Conversion rates exceeded 90% under optimized conditions"
+        extracted: true
+        confidence: "high"
+      - pdf: "example_catalyst_study_2022.pdf"
+        page: 67
+        section: "Performance"
+        quote: "Hematite catalysts showed consistent >85% conversion"
+        extracted: true
+        confidence: "medium"
+    category: "process"
+    validation_status: "validated"
+    last_reviewed: "2026-06-10"
+
+  graphite_yield_stoichiometric_ceiling:
+    claim: >-
+      Methane pyrolysis cannot yield more than 2.979 kg of solid carbon per kg of
+      hydrogen. Claims of 4:1 exceed the stoichiometric ceiling and can only be
+      reconciled by counting spent iron-ore catalyst in the solid product mass.
+    description: >-
+      Mass-balance constraint on the graphite co-product, used to reject an
+      external claim that inflated graphite revenue by roughly 40 percent.
+    sources:
+      - pdf: "gemini_whyalla_capex_assessment_2026.pdf"
+        page: 4
+        section: "Mass and energy transport"
+        quote: "hydrogen (approximately 25% of the output mass) and solid synthetic graphite (representing 75% of output mass)"
+        extracted: true
+        confidence: "high"
+      - pdf: "gemini_whyalla_capex_assessment_2026.pdf"
+        page: 8
+        section: "Solid Carbon Co-Product Economics"
+        quote: "a practical mass output ratio approaching 4 kilograms of graphite per 1 kilogram of hydrogen"
+        extracted: true
+        confidence: "low"
+    category: "process"
+    validation_status: "rejected_external_claim"
+    last_reviewed: "2026-07-29"
+    notes: >-
+      CH4 -> C + 2H2 gives 12.011/4.032 = 2.979 kg C per kg H2. The source states
+      BOTH 25/75 percent by mass (a 3:1 ratio, consistent with stoichiometry) and
+      4:1, which contradict each other. Including spent catalyst at 5 gC/gFe adds
+      ~0.60 kg Fe/kg H2 for a solid total of 3.57 kg/kg — still short of 4.0, and
+      inconsistent with the same document's claim of 95-99 percent purity for the
+      externally sold fraction. Sizing 120 ktpa of graphite from a 30 ktpa H2
+      plant on the 4:1 basis overstates it; stoichiometry gives 89 ktpa. The model
+      uses 2.94 kg C/kg H2 and is correct.
+
+pdfs:
+  # Metadata about each PDF (for citation generation)
+  example_Smith_2023.pdf:
+    title: "Hydrogen Economics at Scale"
+    authors: ["John Smith", "Jane Doe"]
+    year: 2023
+    journal: "Energy Economics"
+    doi: "10.1234/example"
+    bibtex_key: "Smith2023"
+    notes: "Key reference for hydrogen cost data"
+    file_location: "literature/example_Smith_2023.pdf"
+
+  example_Jones_2022.pdf:
+    title: "PEM Electrolysis Technology Assessment"
+    authors: ["Alice Jones"]
+    year: 2022
+    journal: "Journal of Power Sources"
+    doi: "10.5678/example"
+    bibtex_key: "Jones2022"
+    notes: "Validates Smith 2023 findings"
+    file_location: "literature/example_Jones_2022.pdf"
+
+  example_utility_report_2023.pdf:
+    title: "2023 Industrial Electricity Pricing Report"
+    authors: ["Utility Association"]
+    year: 2023
+    report_type: "Industry Report"
+    bibtex_key: "UtilityReport2023"
+    notes: "Market baseline for electricity"
+    file_location: "literature/example_utility_report_2023.pdf"
+
+  example_chemical_eng_2022.pdf:
+    title: "Chemical Process Plant Cost Estimation"
+    authors: ["Engineering Society"]
+    year: 2022
+    publisher: "Technical Press"
+    bibtex_key: "ChemEng2022"
+    notes: "Standard reference for CAPEX multipliers"
+    file_location: "literature/example_chemical_eng_2022.pdf"
+
+  example_pyrolysis_review_2023.pdf:
+    title: "Methane Pyrolysis: A Comprehensive Review"
+    authors: ["Research Team"]
+    year: 2023
+    journal: "Renewable Energy"
+    bibtex_key: "PyrolysisReview2023"
+    file_location: "literature/example_pyrolysis_review_2023.pdf"
+
+  example_catalyst_study_2022.pdf:
+    title: "Hematite Catalyst Performance in Methane Decomposition"
+    authors: ["Catalyst Lab"]
+    year: 2022
+    journal: "Chemistry of Materials"
+    bibtex_key: "CatalystStudy2022"
+    file_location: "literature/example_catalyst_study_2022.pdf"
+
+  # ── Real sources, added 2026-07-29. `file_location` holds a URL where the
+  # source is web-published rather than a local PDF.
+
+  transition_asia_green_steel_economics_2024.pdf:
+    title: "Green Steel Economics: Comparing Economics of Green H2-DRI-EAF Steelmaking"
+    authors: ["Transition Asia"]
+    year: 2024
+    report_type: "Research Report"
+    bibtex_key: "TransitionAsia2024"
+    notes: >-
+      Country-level LCOS model for BF-BOF, NG-DRI-EAF and H2-DRI-EAF across seven
+      steel-producing countries. H2 capital cost is inside the LCOH, matching this
+      model's structure. Primary validation source for the Australian BF-BOF
+      benchmark and for the green premium sanity check.
+    file_location: "https://transitionasia.org/wp-content/uploads/2024/07/Green_Steel_Economics_240725.pdf"
+
+  gemini_whyalla_capex_assessment_2026.pdf:
+    title: "Techno-Economic Analysis and Capital Expenditure Assessment for DRI-EAF Facilities: The M Resources-Hazer Group Whyalla Steelworks Acquisition Proposal"
+    authors: ["Gemini (AI-generated research synthesis)"]
+    year: 2026
+    report_type: "AI-generated synthesis, 36 cited sources"
+    bibtex_key: "GeminiWhyalla2026"
+    notes: >-
+      USE WITH CARE — AI-generated and contains verified errors. Its Tier-1 value
+      is the CONTRACT DATA it reports (Danieli EAF, Hazer/KBR PDP), which trace to
+      primary sources. Its benchmark tables are Tier-3: the DRP line (US$217/t)
+      contradicts its own stated 350-600 USD/t band by 38 percent, and its 4:1
+      graphite ratio exceeds stoichiometry while contradicting its own 25/75
+      percent mass split. Cite the underlying primary sources where possible.
+    file_location: "user-supplied PDF, 2026-07-29"
+
+  hazer_kbr_commercial_design_2026.pdf:
+    title: "Hazer and KBR Complete Commercial-Scale Design Enabling Global Deployment"
+    authors: ["Hazer Group Ltd"]
+    year: 2026
+    report_type: "ASX Announcement"
+    bibtex_key: "HazerKBR2026"
+    notes: >-
+      Process design package for a 30,000 tpa hydrogen module. The engineering
+      anchor for both the pyrolysis CAPEX rate and the scale exponent.
+    file_location: "https://announcements.asx.com.au/asxpdf/20260415/pdf/06yh9qnpfm9g80.pdf"
+
+  hazer_cdp_fid_2020.pdf:
+    title: "Hazer Commercial Demonstration Project Final Investment Decision Approval"
+    authors: ["Hazer Group Ltd"]
+    year: 2020
+    report_type: "ASX Announcement"
+    bibtex_key: "HazerCDP2020"
+    notes: >-
+      100 tpa demonstration plant, A$17-22M. Do NOT use to fit the scale exponent:
+      demonstration-to-commercial spans learning and design change, not scaling,
+      and implies an implausible n = 0.43.
+    file_location: "https://hazergroup.com.au/wp-content/uploads/2020/09/200731-FID-Approval-FINAL.pdf"
+
+  santos_200pj_sa_agreement_2026.pdf:
+    title: "Santos agrees key terms with South Australian Government for 200PJ of gas over 10 years from 2030"
+    authors: ["Santos Ltd"]
+    year: 2026
+    report_type: "Company Announcement"
+    bibtex_key: "Santos2026"
+    notes: >-
+      Term sheet February 2026, finalised as a binding agreement 5 July 2026.
+      Pricing not disclosed.
+    file_location: "https://www.santos.com/news/santos-agrees-key-terms-with-south-australian-government-for-200pj-of-gas-over-10-years-from-2030/"
+
+  accc_east_coast_gas_q1_2026.pdf:
+    title: "East coast gas supply outlook eases for first quarter 2026"
+    authors: ["Australian Competition and Consumer Commission"]
+    year: 2026
+    report_type: "Gas Inquiry Interim Report / Media Release"
+    bibtex_key: "ACCC2026"
+    notes: "Unsubsidised Australian contract gas price reference."
+    file_location: "https://www.accc.gov.au/media-release/east-coast-gas-supply-outlook-eases-for-first-quarter-2026"
+
+  cef_whyalla_gas_subsidy_2025.pdf:
+    title: "Gas-led rescue of Whyalla steelworks may cost taxpayers extra $2b"
+    authors: ["Climate Energy Finance", "Simon Evans", "Angela Macdonald-Smith"]
+    year: 2025
+    report_type: "Think-tank analysis"
+    bibtex_key: "CEF2025"
+    notes: >-
+      ADVOCACY SOURCE — argues against the gas route, written before the current
+      shortlist and about a different frontrunner. Used only to bracket the gas
+      subsidy; states SA gas at 13 USD/GJ in 2024-25 versus 2.20 in the Middle
+      East and 3.00 in North America.
+    file_location: "https://climateenergyfinance.org/wp-content/uploads/2025/11/Gas-led-rescue-of-Whyalla-steelworks-may-cost-taxpayers-extra-2b.pdf"

@@ -1,0 +1,680 @@
+"""
+Page 6 — Full integrated techno-economic analysis.
+Shows the BF-BOF vs green steel comparison and all levers.
+"""
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+
+import streamlit as st
+import plotly.graph_objects as go
+import numpy as np
+
+from app.utils.theme import inject_theme
+from app.utils.model_runner import run_model, default_result, chart_layout
+from app.utils.sidebar import (reactor_type_indicator, steel_scale_slider,
+                               iron_ore_type_indicator)
+
+st.set_page_config(page_title="Integrated TEA", layout="wide")
+inject_theme()
+st.title("Integrated Techno-Economic Analysis")
+
+st.markdown("""
+Full cost comparison: **Methane Pyrolysis + H₂ DRI + EAF + TES + Renewables**
+versus conventional **BF-BOF** steelmaking, and the levers available to close
+the green premium.
+""")
+
+# BF-BOF reference. The TOTAL is the authority — it comes from the model constant
+# (Australian LCOS, Transition Asia; see literature_sources.yaml → bfbof_lcos_australia).
+# The line items below are an illustrative global cost breakdown summing to $450/t,
+# rescaled pro-rata to the Australian total so the stack and the total agree.
+# Before 2026-07-29 the page hard-coded $450 — a global/US-weighted figure — which
+# understated the benchmark by $86/t and inflated the reported green premium.
+from methane_catalytic_pyrolysis_model.constants.economic import PRICE_BFBOF_STEEL_USD_PER_TONNE
+
+_BFBOF_SHAPE = {
+    "Iron ore & sinter": 115,
+    "Coking coal & coke": 145,
+    "Flux & alloys": 20,
+    "Energy (gas/elec)": 25,
+    "Labour": 45,
+    "Maintenance": 30,
+    "CAPEX (annualised)": 70,
+}
+BFBOF_TOTAL = PRICE_BFBOF_STEEL_USD_PER_TONNE
+_scale = BFBOF_TOTAL / sum(_BFBOF_SHAPE.values())
+BFBOF = {k: round(v * _scale) for k, v in _BFBOF_SHAPE.items()}
+
+with st.sidebar:
+    st.header("Base-Case Settings")
+    inc_cc  = st.toggle("Include carbon credits", value=False,
+                        help="Off = Hazer corporate presentation baseline (no subsidy assumed)")
+    cc_price = st.slider("Carbon credit price ($/t CO₂)", 0, 200, 30, 5, disabled=not inc_cc)
+    st.divider()
+    st.subheader("Plant scale")
+    _steel_tpy = steel_scale_slider()
+    st.divider()
+    _ore_type = iron_ore_type_indicator()
+    _rtype = reactor_type_indicator()
+
+with st.spinner("Running base-case model…"):
+    r = run_model(steel_tpy=_steel_tpy, ore_type=_ore_type, include_carbon_credit=inc_cc,
+                  carbon_credit_usd_per_t=cc_price, mp_reactor_type=_rtype)
+e  = r["economics"]
+S  = r["config"]["steel_tpy"]
+_grid_pct = int(round((1 - r["config"].get("renewable_fraction", 0.80)) * 100))
+
+# CRF and the O&M rate come from the model config — never hard-code them here.
+# A hardcoded CRF = 0.08... silently disagreed with the model whenever the
+# discount rate moved, and the waterfall labelled O&M "4%" against a model that
+# uses 2%. Both fixed 2026-07-29.
+_disc = r["config"].get("discount_rate", 0.08)
+_life = r["config"].get("project_life_years", 20)
+CRF = _disc * (1 + _disc) ** _life / ((1 + _disc) ** _life - 1) if _disc > 0 else 1.0 / _life
+_om_pct = r["config"].get("fixed_om_fraction", 0.02) * 100
+
+def per_t(x_m):
+    return x_m * 1e6 / S
+
+# Use commodity-only graphite credit + catalyst so bars sum to lcop_integrated (matches Home page)
+_graphite_credit_m = e.get("graphite_commodity_credit_usd_yr", e["graphite_revenue_usd_m_yr"] * 1e6) / 1e6
+GREEN = {
+    "CAPEX: EAF":                        per_t(e["capex_eaf_usd_m"])    * CRF,
+    "CAPEX: DRI":                        per_t(e["capex_dri_usd_m"])    * CRF,
+    "CAPEX: Pyrolysis":                  per_t(e["capex_mp_reactor_usd_m"])  * CRF,
+    "CAPEX: Renewable + TES":            per_t(e["capex_renewable_usd_m"] + e["capex_tes_usd_m"]) * CRF,
+    "CAPEX: contingency + owner's":      per_t(e.get("capex_epcm_usd_m", 0) + e.get("capex_contingency_usd_m", 0) + e.get("capex_owners_usd_m", 0)) * CRF,
+    f"Fixed O&M ({_om_pct:.0f}% CAPEX)": per_t(e["fixed_om_usd_m_yr"]),
+    "Iron ore (DR-grade)":               per_t(e["iron_ore_cost_usd_m_yr"]),
+    "Natural gas (feed)":                per_t(e["ng_cost_usd_m_yr"]),
+    f"Grid electricity ({_grid_pct}%)":  per_t(e["elec_cost_usd_m_yr"]),
+    "Catalyst (iron ore)":               per_t(e.get("catalyst_cost_usd_m_yr", 0)),
+    "Graphite credit":                   -per_t(_graphite_credit_m),
+    "Carbon credits":                    -per_t(e["carbon_credit_revenue_usd_m_yr"]),
+}
+GREEN_TOTAL = e.get("lcop_integrated_usd_per_t", e["LCOP_steel_usd_per_t"])
+
+st.divider()
+
+# ── Side-by-side cost breakdown ───────────────────────────────────────────────
+col_l, col_r = st.columns(2)
+
+with col_l:
+    st.subheader(f"BF-BOF Cost Stack (${BFBOF_TOTAL}/t)")
+    
+    # A professional, high-contrast "Corporate Slate" palette
+    colors = ["#264653", "#2a9d8f", "#8ab17d", "#b5838d", "#6d597a", "#355070", "#4a4e69"]
+    
+    fig_bf = go.Figure()
+
+    for (lbl, val), col in zip(BFBOF.items(), colors):
+        fig_bf.add_trace(go.Bar(
+            name=lbl,
+            x=["BF-BOF"], 
+            y=[val],
+            marker=dict(color=col, line=dict(color='#FFFFFF', width=1)),
+            text=f"${val}",
+            textposition="inside",
+            insidetextanchor="middle",
+            textfont=dict(family="Inter, sans-serif", size=14, color="white"),
+            hovertemplate=f"<b>{lbl}</b><br>Cost: ${val}/t<extra></extra>"
+        ))
+
+    # Add the "Total" target line
+    fig_bf.add_hline(
+        y=BFBOF_TOTAL, 
+        line_dash="dot", 
+        line_color="#333", 
+        line_width=2,
+        annotation_text=f"Total: ${BFBOF_TOTAL}/t ",
+        annotation_position="top right",
+        annotation_font=dict(size=12, color="#333", family="Inter, sans-serif")
+    )
+
+    fig_bf.update_layout(
+        barmode="stack",
+        showlegend=True,
+        # Tightened the Y-axis range to make the bar fill the space better
+        yaxis=dict(
+            title="Cost ($/t steel)", 
+            range=[0, BFBOF_TOTAL + 100], 
+            gridcolor="#F0F0F0",
+            zeroline=False
+        ),
+        xaxis=dict(showgrid=False),
+        height=500,
+        margin=dict(t=20, b=20, l=20, r=20),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        legend=dict(
+            orientation="v", 
+            yanchor="middle", 
+            y=0.5, 
+            xanchor="left", 
+            x=1.1, # Move legend to the right to prevent vertical squishing
+            font=dict(size=12, family="Inter, sans-serif")
+        ),
+        # This is the "magic" that keeps small segments clean
+        uniformtext=dict(minsize=10, mode='hide') 
+    )
+
+    st.plotly_chart(fig_bf, width="stretch")
+
+with col_r:
+    st.subheader(f"Green Steel Waterfall (${GREEN_TOTAL:.0f}/t)")
+
+    # Compute true y-axis ceiling = peak of the running cumulative sum
+    running, peak = 0, 0
+    for v in GREEN.values():
+        running += v
+        peak = max(peak, running)
+
+    # x-labels: wrap long names onto two lines so -30° tilt stays legible
+    x_labels = [k.replace(" (", "<br>(") for k in GREEN.keys()]
+
+    # Plotly's go.Waterfall takes a single colour for increasing/decreasing/totals
+    # (no per-bar arrays). Use one cost colour for additions, green for credits.
+    fig_wf = go.Figure(go.Waterfall(
+        name="Green Steel",
+        orientation="v",
+        measure=["relative"] * len(GREEN),
+        x=x_labels,
+        y=list(GREEN.values()),
+        connector={"line": {"color": "#AAA", "width": 1, "dash": "dot"}},
+        decreasing={"marker": {"color": "#27AE60"}},   # green for credits
+        increasing={"marker": {"color": "#2471A3"}},   # blue for cost components
+        totals={"marker": {"color": "#34495E"}},
+        text=[f"<b>${abs(v):.0f}</b>" for v in GREEN.values()],
+        textposition="outside",
+        textfont=dict(size=13, family="Manrope, sans-serif", color="#222"),
+        cliponaxis=False,
+    ))
+
+    # Reference lines
+    fig_wf.add_hline(
+        y=GREEN_TOTAL, line_dash="dash", line_color="#C0392B", line_width=2,
+        annotation_text=f"<b>Green ${GREEN_TOTAL:.0f}/t</b>",
+        annotation_position="top left", annotation_font=dict(size=12, color="#C0392B"),
+    )
+    fig_wf.add_hline(
+        y=BFBOF_TOTAL, line_dash="dot", line_color="#555", line_width=1.5,
+        annotation_text=f"BF-BOF ${BFBOF_TOTAL}/t",
+        annotation_position="bottom left", annotation_font=dict(size=11, color="#555"),
+    )
+
+    fig_wf.update_layout(
+        showlegend=False,
+        yaxis=dict(
+            title="$/t steel",
+            range=[0, peak * 1.25],
+            gridcolor="#F0F0F0", zeroline=False, tickprefix="$",
+        ),
+        xaxis=dict(tickangle=-30, tickfont=dict(size=10), automargin=True),
+        height=550,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        margin=dict(t=40, b=140, l=60, r=40),
+        uniformtext=dict(minsize=10, mode="hide"),
+    )
+
+    st.plotly_chart(fig_wf, width="stretch")
+
+# ── Levers to close the gap ───────────────────────────────────────────────────
+st.subheader("Levers to Close the Green Premium")
+
+def run_lcop_lever(**kwargs):
+    """Run the model with overrides and return LCOP_steel adjusted for the
+    given O&M rate (defaults to the model's 4%). All lever values use the same
+    metric and the same default base config — so deltas are comparable."""
+    om_rate = kwargs.pop("om_rate", 0.04)
+    kwargs['mp_reactor_type'] = _rtype
+    kwargs.setdefault('steel_tpy', _steel_tpy)   # levers share the base-case scale
+    kwargs.setdefault('ore_type', _ore_type)
+    res = run_model(**kwargs)
+    ec  = res["economics"]
+    om_adj = ec["total_capex_usd_m"] * 1e6 * (0.04 - om_rate) / res["config"]["steel_tpy"]
+    return ec["LCOP_steel_usd_per_t"] - om_adj
+
+# Base anchor: same metric as the levers (LCOP_steel at default config, om=4%)
+base_lcop = run_lcop_lever()
+
+# The scale lever steps up from wherever the slider sits. Before 2026-07-29 CAPEX
+# was applied linearly so this lever contributed exactly zero — it now moves LCOP
+# via the 0.65 power law on process plant.
+_SCALE_UP = max(_steel_tpy * 5, 500_000)
+
+levers = [
+    (f"Base case\n{_steel_tpy/1000:,.0f}kt  $6.5/GJ  $175/t ore",
+     base_lcop, "#B0B0B0"),
+    ("O&M rate\n4% → 2.5%",
+     run_lcop_lever(om_rate=0.025), "#5B8DB8"),
+    ("Natural gas\n$6.5 → $6/GJ",
+     run_lcop_lever(ng_price_usd_per_gj=6.0), "#5B8DB8"),
+    ("Iron ore\n$175 → $130/t",
+     run_lcop_lever(iron_ore_usd_per_t=130.0), "#5B8DB8"),
+    ("Carbon price\nadd $100/t CO₂",
+     run_lcop_lever(carbon_credit_usd_per_t=100.0,
+                    include_carbon_credit=True), "#5B8DB8"),
+    ("Graphite market\n30% battery-grade @ $1500/t",
+     run_lcop_lever(graphite_price_battery_usd_per_t=1500,
+                    graphite_battery_fraction=0.30,
+                    graphite_price_commodity_usd_per_t=500), "#5B8DB8"),
+    (f"All levers\n+ scale to {_SCALE_UP/1000:,.0f}kt",
+     run_lcop_lever(steel_tpy=_SCALE_UP,
+                    ng_price_usd_per_gj=6.0,
+                    iron_ore_usd_per_t=130.0,
+                    carbon_credit_usd_per_t=100.0,
+                    include_carbon_credit=True,
+                    graphite_price_battery_usd_per_t=1500,
+                    graphite_battery_fraction=0.30,
+                    graphite_price_commodity_usd_per_t=500,
+                    om_rate=0.025), "#1E8449"),
+]
+
+labels3 = [l[0].replace("\n", " ") for l in levers]
+lcops3  = [l[1] for l in levers]
+cols3   = [l[2] for l in levers]
+savings = [lcops3[0] - v for v in lcops3]   # +ve = lever cuts cost
+
+def _fmt_delta(s):
+    if   s > 0.5: return f"  (−${s:.0f})"
+    elif s < -0.5: return f"  (+${-s:.0f})"
+    else:         return ""
+
+fig_lev = go.Figure()
+fig_lev.add_vrect(x0=0, x1=BFBOF_TOTAL, fillcolor="#27AE60", opacity=0.08, layer="below")
+fig_lev.add_vline(x=BFBOF_TOTAL, line_dash="dash", line_color="#555", line_width=2,
+                  annotation_text=f"BF-BOF ${BFBOF_TOTAL}/t",
+                  annotation_position="bottom right")
+fig_lev.add_trace(go.Bar(
+    x=lcops3,
+    y=labels3,
+    orientation="h",
+    marker_color=cols3,
+    text=[f"${v:.0f}/t" + (_fmt_delta(s) if i > 0 else "")
+          for i, (v, s) in enumerate(zip(lcops3, savings))],
+    textposition="outside",
+))
+fig_lev.update_layout(
+    title="Lever scenarios — individual and combined impact on LCOP",
+    xaxis=dict(title="LCOP ($/t steel)", range=[0, 1100], tickprefix="$",
+               gridcolor="#EEEEEE", automargin=True, tickfont=dict(size=11)),
+    yaxis=dict(autorange="reversed", automargin=True, tickfont=dict(size=11)),
+    height=460,
+    paper_bgcolor="#F8F8F8",
+    plot_bgcolor="#F8F8F8",
+    showlegend=False,
+    margin=dict(t=70, b=40, l=220, r=120),
+    font=dict(size=12),
+    annotations=[
+        dict(x=BFBOF_TOTAL * 0.5, y=-0.5, text="Competitive zone",
+             showarrow=False, font=dict(color="#1E8449", size=10), yref="paper")
+    ],
+)
+st.plotly_chart(fig_lev, width="stretch")
+
+all_lcop = lcops3[-1]
+if all_lcop > BFBOF_TOTAL:
+    st.warning(
+        f"**Remaining gap with all levers + 500kt scale: ${all_lcop - BFBOF_TOTAL:.0f}/t**  |  "
+        f"This gap can be closed by a carbon price of ~${BFBOF_TOTAL + 10:.0f}/t CO₂ or "
+        f"higher battery-grade graphite market penetration."
+    )
+else:
+    st.success(f"✅ **All levers scenario achieves ${all_lcop:.0f}/t — within the BF-BOF competitive zone.**")
+
+st.divider()
+
+# ── Emissions intensity chart ─────────────────────────────────────────────────
+st.subheader("CO₂ Abatement Cost")
+em = r["emissions"]
+abatement_cost = (GREEN_TOTAL - BFBOF_TOTAL) / \
+                 ((1800 - em["emissions_intensity_kg_co2_per_t_steel"]) / 1000)
+_co2_abated_t = (1800 - em["emissions_intensity_kg_co2_per_t_steel"]) / 1000
+_abatement_context = (
+    "below AU Safeguard Mechanism ($30–75)" if abatement_cost < 30
+    else "below EU ETS ($75/t)" if abatement_cost < 75
+    else "below IEA NZE 2030 target ($130/t)" if abatement_cost < 130
+    else "above IEA NZE 2030 target ($130/t) — carbon policy or scale needed"
+)
+st.metric(
+    "Green premium abatement cost",
+    f"${abatement_cost:.0f} / tonne CO₂ avoided",
+    delta=_abatement_context,
+    delta_color="normal" if abatement_cost < 130 else "inverse",
+    help=(
+        f"(${GREEN_TOTAL:.0f} − ${BFBOF_TOTAL}) ÷ "
+        f"({1800:.0f} − {em['emissions_intensity_kg_co2_per_t_steel']:.0f} kg CO₂/t ÷ 1000) "
+        f"= ${abatement_cost:.0f}/t CO₂ avoided ({_co2_abated_t:.2f} t CO₂ abated per t steel)."
+    )
+)
+
+# Policy benchmark comparison
+_benchmarks = [
+    ("AU Safeguard Mechanism",  30,  "#AAB7B8"),
+    ("EU ETS (current)",        75,  "#884EA0"),
+    ("IEA NZE 2030 target",    130,  "#27AE60"),
+    ("Net-zero scenario",       150,  "#C0392B"),
+]
+_fig_bm = go.Figure()
+_fig_bm.add_trace(go.Bar(
+    x=[b[0] for b in _benchmarks],
+    y=[b[1] for b in _benchmarks],
+    marker_color=[b[2] for b in _benchmarks],
+    text=[f"${b[1]}/t" for b in _benchmarks],
+    textposition="outside",
+    name="Policy benchmarks",
+))
+_fig_bm.add_hline(
+    y=abatement_cost,
+    line_dash="dash", line_color="#C0392B", line_width=2,
+    annotation_text=f"This model: ${abatement_cost:.0f}/t CO₂",
+    annotation_position="top left",
+    annotation_font=dict(size=12, color="#C0392B"),
+)
+_fig_bm.update_layout(
+    title="Abatement cost vs carbon policy benchmarks",
+    yaxis=dict(title="$/t CO₂ avoided", gridcolor="#EEEEEE", tickprefix="$"),
+    xaxis=dict(showgrid=False),
+    showlegend=False,
+    height=280,
+    margin=dict(t=50, b=20, l=60, r=40),
+    paper_bgcolor="rgba(0,0,0,0)",
+    plot_bgcolor="rgba(0,0,0,0)",
+)
+st.plotly_chart(_fig_bm, width="stretch")
+st.caption(
+    "Policy benchmarks: AU Safeguard Mechanism $30–75/t; EU ETS ~$75/t (2024); "
+    "IEA Net-Zero Scenario $130/t by 2030; net-zero consistent ~$150/t.  "
+    "A carbon price above this abatement cost makes green steel cost-competitive without other levers.  "
+    "Sources: BF-BOF costs — Steelonthenet (2026); TransitionZero (2022); IEA (2020). "
+    "Green steel model — first-principles methane pyrolysis + H₂ DRI/EAF."
+)
+
+st.divider()
+
+# ── LCOP benchmarks (integrated + plant-by-plant) ─────────────────────────────
+st.subheader("LCOP Benchmarking — Integrated vs Alternatives")
+
+gi = r.get("goods_impact", {})
+bm = gi.get("benchmarks", {})
+lcop_int   = e.get("lcop_integrated_usd_per_t", GREEN_TOTAL)
+lcop_green_val = e.get("lcop_green_usd_per_t", GREEN_TOTAL)
+
+bench_labels = [
+    "Hazer + DRI/EAF\n(LCOP integrated)",
+    "Hazer + DRI/EAF\n(LCOP plant-by-plant)",
+    "BF-BOF\n(conventional)",
+    "Gas-DRI + EAF\n(blue H₂)",
+    "Green-H₂ DRI + EAF\n(electrolysis)",
+]
+bench_vals = [
+    lcop_int,
+    lcop_green_val,
+    bm.get("bfbof_usd_per_t", BFBOF_TOTAL),
+    bm.get("gas_dri_usd_per_t", 550),
+    bm.get("green_h2_usd_per_t", 750),
+]
+bench_colours = ["#1E8449", "#27AE60", "#7F8C8D", "#E67E22", "#2980B9"]
+
+fig_bench = go.Figure(go.Bar(
+    x=bench_vals, y=bench_labels, orientation="h",
+    marker_color=bench_colours,
+    text=[f"${v:.0f}/t" for v in bench_vals],
+    textposition="outside",
+))
+fig_bench.update_layout(**chart_layout(
+    title="Levelised Cost of Production (LCOP) — Hazer system vs industry benchmarks",
+    xaxis_title="LCOP ($/t liquid steel)",
+    height=360,
+))
+fig_bench.update_layout(
+    yaxis=dict(autorange="reversed", automargin=True),
+    margin=dict(t=70, b=40, l=200, r=80),
+)
+st.plotly_chart(fig_bench, width="stretch")
+
+st.caption(
+    "**LCOP integrated:** single owner, commodity graphite credit only — conservative benchmark "
+    "with the same CAPEX/OPEX as the primary LCOP_steel figure.  "
+    "**LCOP plant-by-plant:** DRI/EAF operator buys H₂ from Hazer at LCOH_commodity transfer price."
+)
+
+st.divider()
+
+# ── DCF — NPV / IRR / Payback ─────────────────────────────────────────────────
+st.subheader("Project DCF — NPV, IRR & Payback")
+st.caption(
+    f"{_life}-year DCF at {_disc*100:.0f}% WACC — 2 years construction (CAPEX 40%/60%) then "
+    f"{_life - 1} operating years. Revenue: steel sales + graphite + carbon credits, escalated "
+    "at 2%/yr alongside OPEX. Tax 30% with no loss carry-forward, straight-line depreciation "
+    "over 10 yr, working capital 5% of revenue, salvage value 10% of CAPEX at end of life.  "
+    "**Note:** the DCF escalates cashflows at 2%/yr against a nominal discount rate, whereas "
+    "LCOP uses a real CRF with no escalation — NPV is therefore struck on a slightly more "
+    "favourable basis than LCOP implies."
+)
+
+npv   = e.get("npv_usd_m", 0.0)
+irr   = e.get("irr_pct")
+pb    = e.get("payback_yr", float("inf"))
+pb_d  = e.get("discounted_payback_yr", float("inf"))
+
+mc1, mc2, mc3, mc4 = st.columns(4)
+npv_color = "normal" if npv >= 0 else "inverse"
+mc1.metric("NPV",                   f"${npv:.1f} M",   delta="Positive" if npv >= 0 else "Negative", delta_color=npv_color)
+mc2.metric("IRR",                   f"{irr:.1f}%" if irr else "N/A",
+           delta="Above WACC" if irr and irr > 8 else "Below WACC",
+           delta_color="normal" if irr and irr > 8 else "inverse")
+mc3.metric("Payback (undiscounted)", f"{pb:.1f} yr"  if pb < 99 else ">20 yr")
+mc4.metric("Payback (discounted)",   f"{pb_d:.1f} yr" if pb_d < 99 else ">20 yr")
+
+# S-curve chart
+years    = e.get("dcf_years", [])
+cum_cf   = e.get("dcf_cumulative_cf_usd_m", [])
+cum_dcf  = e.get("dcf_cumulative_dcf_usd_m", [])
+fcf      = e.get("dcf_free_cf_usd_m", [])
+
+if years:
+    fig_dcf = go.Figure()
+    fig_dcf.add_trace(go.Bar(
+        x=years, y=fcf, name="Annual Free Cash Flow",
+        marker_color=["#E74C3C" if v < 0 else "#27AE60" for v in fcf],
+        opacity=0.6, yaxis="y2",
+    ))
+    fig_dcf.add_trace(go.Scatter(
+        x=years, y=cum_cf, name="Cumulative FCF (undiscounted)",
+        line=dict(color="#2980B9", width=2), mode="lines+markers",
+    ))
+    fig_dcf.add_trace(go.Scatter(
+        x=years, y=cum_dcf, name="Cumulative DCF (NPV curve)",
+        line=dict(color="#8E44AD", width=2, dash="dash"), mode="lines+markers",
+    ))
+    fig_dcf.add_hline(y=0, line_color="black", line_width=1, line_dash="dot")
+    fig_dcf.update_layout(**chart_layout(height=420, legend_y=1.10))
+    fig_dcf.update_layout(
+        title="Cumulative cashflow S-curve",
+        xaxis_title="Project year",
+        yaxis=dict(title="Cumulative USD (M)", tickprefix="$", ticksuffix="M",
+                   gridcolor="#eee5e9", automargin=True),
+        yaxis2=dict(title="Annual FCF (M)", overlaying="y", side="right",
+                    tickprefix="$", ticksuffix="M", showgrid=False),
+    )
+    st.plotly_chart(fig_dcf, width="stretch")
+
+st.divider()
+
+# ── Pass-through impact on consumer goods ─────────────────────────────────────
+st.subheader("Price Pass-Through Impact on Consumer Goods")
+st.markdown(
+    "How much does the green-steel premium add to the unit price of typical "
+    "steel-containing goods? The premium scales with steel content per unit — "
+    "heavy goods (ships) absorb more, light goods (cars, houses) very little."
+)
+
+goods = gi.get("goods", [])
+if goods:
+    delta_bfbof = gi.get("delta_vs_bfbof_usd_per_t", 0.0)
+    delta_green = gi.get("delta_vs_greenh2_usd_per_t", 0.0)
+    delta_mkt   = gi.get("delta_vs_market_usd_per_t", 0.0)
+
+    gcol1, gcol2, gcol3 = st.columns(3)
+    def fmt_delta(v):
+        return f"−${abs(v):.0f}/t  (cheaper)" if v < 0 else f"+${v:.0f}/t"
+
+    gcol1.metric("vs BF-BOF",        fmt_delta(delta_bfbof),
+                 delta=f"{delta_bfbof:+.0f}", delta_color="inverse" if delta_bfbof > 0 else "normal")
+    gcol2.metric("vs Green H₂",      fmt_delta(delta_green),
+                 delta=f"{delta_green:+.0f}", delta_color="inverse" if delta_green > 0 else "normal")
+    gcol3.metric("vs Market Steel",  fmt_delta(delta_mkt),
+                 delta=f"{delta_mkt:+.0f}", delta_color="inverse" if delta_mkt > 0 else "normal")
+
+    import pandas as pd
+    df = pd.DataFrame([
+        {
+            "Product":              g["name"],
+            "Steel content (t)":    f"{g['steel_tonnes']:,.1f}",
+            "Unit price":           f"${g['unit_price_usd']:,.0f}",
+            "vs BF-BOF":            f"${g['premium_vs_bfbof_usd']:+,.0f}",
+            "vs Green H₂":          f"${g.get('premium_vs_greenh2_usd', 0):+,.0f}",
+            "vs Market Steel":      f"${g.get('premium_vs_market_usd', 0):+,.0f}",
+            "% of unit price":      f"{g['pct_of_unit_price']:.2f}%",
+        }
+        for g in goods
+    ])
+    st.table(df)
+
+    st.caption(
+        "Delta = Hazer integrated LCOP minus benchmark × steel content per unit. "
+        "Negative values mean Hazer steel is cheaper than that reference. "
+        "For light-steel goods (EVs, houses) the pass-through is sub-1%."
+    )
+
+st.divider()
+
+# ── LCOP Global Sensitivity Analysis (Sobol) ─────────────────────────────────
+st.subheader("LCOP Global Sensitivity — Sobol Variance Decomposition")
+st.markdown("""
+Which inputs drive the most variance in the **Levelised Cost of Green Steel**?
+
+This analysis treats **H₂ as an explicit purchased input** ($/kg) — the DRI/EAF operator's
+perspective — rather than deriving it from NG price. This lets you see directly how
+sensitive steel cost is to the hydrogen market price vs. electricity, iron ore, and
+financing costs.
+
+Together with the **LCOH Sobol on the Methane Pyrolysis page**, these two analyses tell
+the full cost chain story:
+
+> **NG price → LCOH** (Page 1) → **H₂ price → LCOP** (this page)
+
+| Index | Meaning |
+|-------|---------|
+| **S₁** first-order | Fraction of LCOP variance explained by this parameter alone |
+| **Sₜ** total-order | Includes all interaction effects with other parameters |
+
+Parameter ranges: H₂ \\$1–6/kg · RE CAPEX \\$0.8–2.5/W · RE fraction 0–100% ·
+Electricity \\$30–150/MWh · Iron ore \\$100–250/t · Fe grade 60–70% ·
+Carbon credit \\$0–150/t · EAF carbon/graphite \\$150–600/t · Discount rate 5–12%.
+""",unsafe_allow_html=True)
+
+_p6_c1, _p6_c2 = st.columns([2, 1])
+with _p6_c1:
+    _p6_sobol_N = st.select_slider(
+        "Sobol base sample N  (model runs = N × 11)",
+        options=[64, 128, 256, 512], value=128,
+        help="128 → 1,408 runs ≈ 1–2 s   |   256 → 2,816 runs ≈ 2–4 s  (D=9, N×11)",
+        key="p6_sobol_N",
+    )
+with _p6_c2:
+    _p6_run_btn = st.button("▶ Run LCOP Sobol", type="primary", key="p6_sobol_run")
+
+if "p6_lcop_sobol_result" not in st.session_state:
+    st.session_state["p6_lcop_sobol_result"] = None
+
+if _p6_run_btn:
+    from methane_catalytic_pyrolysis_model.analysis.lcop_sensitivity import run_lcop_sobol, LCOP_OUTPUT_KEY
+    _n_runs = _p6_sobol_N * 11
+    with st.spinner(f"Running {_n_runs:,} LCOP model evaluations…"):
+        st.session_state["p6_lcop_sobol_result"] = run_lcop_sobol(
+            N=_p6_sobol_N, steel_tpy=S
+        )
+    _p6r = st.session_state["p6_lcop_sobol_result"]
+    st.success(f"Done — {_p6r['n_samples']:,} samples, {_p6r['n_failed']} failed.")
+
+_p6_sobol_res = st.session_state.get("p6_lcop_sobol_result")
+if _p6_sobol_res is not None:
+    from methane_catalytic_pyrolysis_model.analysis.lcop_sensitivity import LCOP_OUTPUT_KEY
+    _p6_idx   = _p6_sobol_res["indices"]
+    _p6_plab  = _p6_sobol_res["param_labels"]
+    _p6_pnam  = _p6_sobol_res["problem"]["names"]
+    _p6_hlab  = [_p6_plab[n] for n in _p6_pnam]
+
+    if LCOP_OUTPUT_KEY in _p6_idx:
+        _si = _p6_idx[LCOP_OUTPUT_KEY]
+        _order = sorted(range(len(_si["ST"])), key=lambda i: max(0, _si["ST"][i]), reverse=True)
+        _sl  = [_p6_hlab[i] for i in _order]
+        _s1v = [max(0.0, _si["S1"][i]) for i in _order]
+        _stv = [max(0.0, _si["ST"][i]) for i in _order]
+        _s1c = [_si["S1_conf"][i] for i in _order]
+        _stc = [_si["ST_conf"][i] for i in _order]
+
+        fig_p6s = go.Figure()
+        fig_p6s.add_trace(go.Bar(
+            name="Sₜ  total-order", x=_stv, y=_sl, orientation="h",
+            marker_color="#C0392B", opacity=0.55,
+            error_x=dict(type="data", array=_stc, visible=True,
+                         color="#922B21", thickness=1.5),
+        ))
+        fig_p6s.add_trace(go.Bar(
+            name="S₁  first-order", x=_s1v, y=_sl, orientation="h",
+            marker_color="#2471A3",
+            error_x=dict(type="data", array=_s1c, visible=True,
+                         color="#1A5276", thickness=1.5),
+        ))
+        fig_p6s.update_layout(**chart_layout(
+            title=f"Sobol Sensitivity — {LCOP_OUTPUT_KEY}  ({_p6_sobol_res['n_samples']:,} samples)",
+            xaxis=dict(title="Sobol index (fraction of total variance)",
+                       range=[0, 1.05], gridcolor="#EEEEEE", automargin=True),
+            yaxis=dict(automargin=True, tickfont=dict(size=11)),
+            barmode="overlay",
+            height=420,
+            margin=dict(t=70, b=40, l=220, r=40),
+        ))
+        st.plotly_chart(fig_p6s, width="stretch")
+
+        import pandas as pd
+        df_p6s = pd.DataFrame({
+            "Parameter":          _sl,
+            "S₁ (first-order)":  [f"{v:.3f} ± {c:.3f}" for v, c in zip(_s1v, _s1c)],
+            "Sₜ (total-order)":  [f"{v:.3f} ± {c:.3f}" for v, c in zip(_stv, _stc)],
+            "Interaction Sₜ−S₁": [f"{max(0, _stv[i] - _s1v[i]):.3f}" for i in range(len(_sl))],
+        })
+        with st.expander("Full index table"):
+            st.dataframe(df_p6s, width="stretch", hide_index=True)
+
+        _top = _sl[0]
+        _has_interactions = any((_stv[i] - _s1v[i]) > 0.05 for i in range(len(_sl)))
+        st.info(
+            f"**Top driver of LCOP variance:** **{_top}** (Sₜ = {_stv[0]:.2f}).  "
+            + (
+                "Strong interaction effects — two or more parameters jointly "
+                "influence green steel cost beyond their individual contributions."
+                if _has_interactions else
+                "Parameters act largely independently across the global range."
+            )
+        )
+        st.caption(
+            "H₂ cost range $1–6/kg covers: turquoise H₂ from cheap gas (~$1.5/kg), "
+            "blue H₂ with CCS (~$2.5–3.5/kg), green H₂ from electrolysis (~$4–6/kg). "
+            "The LCOH Sobol on the **Methane Pyrolysis page** shows which inputs drive "
+            "H₂ cost within the turquoise pathway."
+        )
+    else:
+        st.info("Re-run the analysis to see LCOP sensitivity results.")
+else:
+    st.info(
+        "Click **▶ Run LCOP Sobol** to identify which of the 9 parameters — "
+        "H₂ price, renewable energy, electricity, iron ore, iron ore grade, "
+        "carbon credit, EAF carbon cost, and discount rate — "
+        "contribute most to green steel cost uncertainty."
+    )

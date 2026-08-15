@@ -1,0 +1,66 @@
+"""
+Cached wrapper around IntegratedSystemController so Streamlit only re-runs
+the model when parameters actually change.
+"""
+import sys
+from pathlib import Path
+
+# Ensure repo root is on the path regardless of where Streamlit is launched from
+ROOT = Path(__file__).parent.parent.parent
+sys.path.insert(0, str(ROOT))
+
+import streamlit as st
+from methane_catalytic_pyrolysis_model.integration.system_controller import (
+    IntegratedSystemController,
+    IntegratedSystemConfig,
+)
+
+
+# Increment this whenever the model code changes significantly, to bust stale
+# Streamlit cache entries (cache_data only hashes this function's source code,
+# not transitive imports like system_controller.py or catalyst.py).
+_MODEL_VERSION = 40  # TES charging folded into total_elec_demand
+
+
+@st.cache_data(show_spinner="Running model…")
+def run_model(_version: int = _MODEL_VERSION, **kwargs) -> dict:
+    """
+    Run the integrated system model with the given config overrides.
+    Results are cached until kwargs or _MODEL_VERSION change.
+    """
+    cfg = IntegratedSystemConfig(**kwargs)
+    return IntegratedSystemController(cfg).run()
+
+
+def default_result() -> dict:
+    """Return the base-case model result (no overrides)."""
+    return run_model()
+
+
+# Friendly display names — maps internal keys to UI labels
+def chart_layout(height: int = 420, legend_y: float = 1.08, **extra) -> dict:
+    """
+    Standard Plotly layout defaults: visible labels, automargin, consistent style.
+    Pass extra kwargs to override or extend.
+    """
+    base = dict(
+        height=height,
+        paper_bgcolor="#ffffff",
+        plot_bgcolor="#ffffff",
+        margin=dict(t=70, b=100, l=70, r=40),
+        legend=dict(orientation="h", y=legend_y, font=dict(size=11, family="Manrope, sans-serif")),
+        xaxis=dict(automargin=True, tickfont=dict(size=11, family="Manrope, sans-serif")),
+        yaxis=dict(gridcolor="#eee5e9", automargin=True, tickfont=dict(size=11, family="Manrope, sans-serif")),
+        font=dict(size=12, family="Manrope, sans-serif", color="#13293d"),
+    )
+    base.update(extra)
+    return base
+
+
+PROCESS_LABELS = {
+    "methane_pyrolysis": "Methane Pyrolysis\n(Iron-ore Catalyst)",
+    "dri":               "Direct Reduction\nIron (DRI)",
+    "eaf":               "Electric Arc\nFurnace (EAF)",
+    "tes":               "Thermal Energy\nStorage (TES)",
+    "renewable":         "Renewable\nEnergy (BTM)",
+}

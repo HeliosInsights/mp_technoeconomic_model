@@ -1,0 +1,38 @@
+# Runtime dependencies — single source of truth.
+#
+#   pip install -r requirements.txt
+#
+# Streamlit Community Cloud installs from this file automatically. Everything
+# listed below is imported unguarded somewhere on the path the dashboard takes,
+# so the app will not start without it. Genuinely optional packages are noted
+# at the bottom rather than pinned here.
+
+# --- Dashboard ---------------------------------------------------------------
+streamlit>=1.35
+plotly>=5.20
+
+# --- Model core --------------------------------------------------------------
+numpy>=1.26
+scipy>=1.11
+pandas>=2.0
+numpy-financial>=1.0          # NPV / IRR / annuity — economics/core.py
+pyyaml>=6.0                   # scenario configs, literature_sources.yaml
+
+# --- Charting inside the model package ---------------------------------------
+# core/validation.py and economics/cashflow.py import pyplot at module scope, so
+# this is pulled in as soon as the app imports the model — the dashboard itself
+# draws with Plotly. Making those two imports lazy would drop it from the deploy.
+matplotlib>=3.7
+
+# --- Dashboard analysis features ---------------------------------------------
+SALib>=1.4                    # Sobol sensitivity — Scenario Explorer
+pulp>=2.7                     # graphite allocation LP; falls back to scipy.linprog
+
+# --- Optional ----------------------------------------------------------------
+# Not required to run the app. Every import of these is wrapped in try/except
+# and the affected feature degrades or is skipped.
+#
+#   pytest                    run the test suite
+#   seaborn                   cosmetic styling in economics/cashflow.py
+#   PyPDF2                    manage_literature.py PDF extraction workflow
+#   nemosis, nemed, yfinance  live AEMO / market data fetchers

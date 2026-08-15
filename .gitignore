@@ -1,0 +1,231 @@
+# =====================================================================
+# Python
+# =====================================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Packaging / build artifacts
+build/
+dist/
+develop-eggs/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+*.egg
+.installed.cfg
+PIPFILE.lock
+Pipfile.lock
+poetry.lock
+
+# PyInstaller
+*.manifest
+*.spec
+
+# Pip
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Tests / coverage
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.pytest_cache/
+cover/
+
+# Translations
+*.mo
+*.pot
+
+# Frameworks (Django/Flask/Scrapy)
+local_settings.py
+db.sqlite3
+db.sqlite3-journal
+instance/
+.webassets-cache
+.scrapy
+
+# Doc builds
+docs/_build/
+docs/api/
+/site
+
+# PyBuilder
+.pybuilder/
+target/
+
+# Jupyter
+.ipynb_checkpoints/
+*-checkpoint.ipynb
+
+# IPython
+profile_default/
+ipython_config.py
+
+# Env tools
+.python-version
+.pdm.toml
+__pypackages__/
+
+# Celery
+celerybeat-schedule
+celerybeat.pid
+
+# SageMath
+*.sage.py
+
+# Virtual environments
+.env
+.envrc
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+.devcontainer/
+
+# Type checkers
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pyre/
+.pytype/
+
+# Cython debug
+cython_debug/
+
+# =====================================================================
+# Editors / IDEs / tooling
+# =====================================================================
+.vscode/
+.idea/
+.spyderproject
+.spyproject
+.ropeproject
+*.swp
+*.swo
+*~
+
+# Streamlit (track config.toml, never secrets)
+.streamlit/secrets.toml
+
+# Claude Code local settings
+.claude/
+
+# =====================================================================
+# OS files
+# =====================================================================
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Office lock files
+~$*
+
+# =====================================================================
+# Logs / temp
+# =====================================================================
+logs/
+*.log
+tmp/
+temp/
+*.tmp
+*.bak
+*.backup
+
+# =====================================================================
+# Generated artifacts (regeneratable outputs)
+# =====================================================================
+results/
+output/
+plots/
+*.png
+*.pdf
+*.svg
+*.prof
+*.lprof
+*.nc
+*.zarr/
+
+# =====================================================================
+# Data files (keep small examples)
+# =====================================================================
+data/large_datasets/
+data/raw/
+data/processed/
+*.csv
+*.xlsx
+*.h5
+*.hdf5
+!data/examples/*.csv
+
+# =====================================================================
+# Internal-only folders (not for public repo)
+# =====================================================================
+/GreenSteel_TechnoEconAnalysis/
+/notebooks/
+/docs/
+/methane_catalytic_pyrolysis_model/data/fetchers/
+/methane_catalytic_pyrolysis_model/analysis/toll_processing_model.py
+/methane_catalytic_pyrolysis_model/analysis/validate_hazer_presentation.py
+/methane_catalytic_pyrolysis_model/analysis/validate_heat_cascade.py
+/methane_catalytic_pyrolysis_model/analysis/outputs
+/methane_catalytic_pyrolysis_model/docs_ignore
+/methane_catalytic_pyrolysis_model/references
+/files_to_verify.txt
+/LITERATURE_QUICKSTART.md
+/LITERATURE_SETUP.md
+/methane_catalytic_pyrolysis_model/literature_integration.py
+/methane_catalytic_pyrolysis_model/literature.py
+/methane_catalytic_pyrolysis_model/pdf_extractor.py
+/manage_literature.py
+
+/methane_catalytic_pyrolysis_model/data/configurations
+/methane_catalytic_pyrolysis_model/data/prices
+/app/pages/references.txt
+
+# Broken by the hazer_model -> methane_catalytic_pyrolysis_model rename: both
+# still import `HazerPlant`, which no longer exists. run_aus_tea_test.py also
+# matches pytest's *_test.py discovery pattern, so leaving it in aborts
+# collection for the whole suite before any real test runs.
+/methane_catalytic_pyrolysis_model/analysis/aus_tea_2020_2025.py
+/methane_catalytic_pyrolysis_model/analysis/run_aus_tea_test.py
+/test_installation.py
+
+# Dev scratch — these still run, but they are one-off verification scripts and
+# a superseded page, not part of the product.
+/app/pages_archived/
+/methane_catalytic_pyrolysis_model/run_full_model_test.py
+/methane_catalytic_pyrolysis_model/steel/validate_steel_chain.py
+/methane_catalytic_pyrolysis_model/steel/verify_dri_stoichiometry.py
+
+
+/app/pages/HenryHub_Futures.html
+/app/pages/citations.txt
+/workspaces/01_MPModelling/mp_technoeconomic_model/docs/CLAUDE_CONTEXT.md
+
+
+
