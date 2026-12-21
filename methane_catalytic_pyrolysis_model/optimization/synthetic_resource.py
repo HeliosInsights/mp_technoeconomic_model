@@ -13,7 +13,7 @@ but they are NOT a substitute for measured or reanalysis data:
 - no solar/wind spatial correlation structure.
 
 Any published sizing must use real traces. See
-`docs/SCOPE_re_sizing_optimiser.md` § Data requirements.
+`docs/scope/SCOPE_re_sizing_optimiser.md` § Data requirements.
 """
 from __future__ import annotations
 

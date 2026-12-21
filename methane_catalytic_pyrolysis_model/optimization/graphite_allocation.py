@@ -7,7 +7,6 @@ Optimizes the allocation of graphite produced by the Hazer process between:
 
 Uses Linear Programming (LP) to maximize total revenue from graphite utilization.
 
-Author: Hazer Technoeconomic Model
 Date: 2025-01-07
 """
 

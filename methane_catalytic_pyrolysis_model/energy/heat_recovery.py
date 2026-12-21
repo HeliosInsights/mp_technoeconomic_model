@@ -2,7 +2,7 @@
 Heat Recovery System Module
 
 This module implements industrial heat recovery with pinch analysis for the
-integrated Hazer-DRI-EAF steel production system.
+integrated MP-TES-DRI-EAF steel production system.
 
 Key features:
 - Waste heat capture from DRI, EAF, and TES battery

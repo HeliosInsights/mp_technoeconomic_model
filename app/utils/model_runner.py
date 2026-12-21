@@ -19,17 +19,36 @@ from methane_catalytic_pyrolysis_model.integration.system_controller import (
 # Increment this whenever the model code changes significantly, to bust stale
 # Streamlit cache entries (cache_data only hashes this function's source code,
 # not transitive imports like system_controller.py or catalyst.py).
-_MODEL_VERSION = 40  # TES charging folded into total_elec_demand
+_MODEL_VERSION = 46  # DRI-EAF CO2 benchmark (45: worldsteel BF-BOF; 44: goods CO2; 43: heating mode)
+
+# Session-state key for the reactor heating mode chosen on the Home page.
+HEATING_MODE_KEY = 'mp_heating_mode'
 
 
 @st.cache_data(show_spinner="Running model…")
+def _run_model_cached(_version: int, **kwargs) -> dict:
+    cfg = IntegratedSystemConfig(**kwargs)
+    return IntegratedSystemController(cfg).run()
+
+
 def run_model(_version: int = _MODEL_VERSION, **kwargs) -> dict:
     """
     Run the integrated system model with the given config overrides.
     Results are cached until kwargs or _MODEL_VERSION change.
+
+    The reactor heating mode is a whole-dashboard choice made on Home, so it is
+    filled in here from session state unless the caller passes it — every page
+    then follows it without threading it through each call. It is added BEFORE
+    the cached call, so it is part of the cache key.
     """
-    cfg = IntegratedSystemConfig(**kwargs)
-    return IntegratedSystemController(cfg).run()
+    if HEATING_MODE_KEY not in kwargs:
+        try:
+            mode = st.session_state.get(HEATING_MODE_KEY)
+        except Exception:      # no Streamlit runtime (plain import / tests)
+            mode = None
+        if mode is not None:
+            kwargs[HEATING_MODE_KEY] = mode
+    return _run_model_cached(_version, **kwargs)
 
 
 def default_result() -> dict:

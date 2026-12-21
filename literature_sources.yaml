@@ -3,7 +3,7 @@
 # Format: parameter_id → claim, sources, metadata
 
 version: "1.0"
-last_updated: "2026-07-29"
+last_updated: "2026-12-21"
 schema: "literature-v1"
 
 parameters:
@@ -270,6 +270,117 @@ parameters:
     model_parameter: "hazer_energy_intensity_kwh_per_kg_h2"
     last_reviewed: "2026-07-29"
 
+  mp_reactor_heating_mode:
+    name: "How heat enters the methane-pyrolysis reactor"
+    value: "induction"
+    unit: "categorical"
+    value_range: ["induction", "heated_solids"]
+    description: >-
+      Hazer heats its fluidised bed by induction: an AC coil drives current
+      through the bed's conductive carbon, so the reaction heat is an electrical
+      load and stored heat cannot reach it. The alternative modelled is a
+      two-component bed whose inert solid is reheated outside the reactor
+      (Pathak & McFarland), which thermal storage can serve.
+    sources:
+      - pdf: "docs/research/Methane Pyrolysis/AU2023388180A1.pdf (WO 2024/119237, Hazer Group)"
+        page: 17
+        section: "[0087]"
+        quote: "a high frequency power supply configured to deliver an alternating current to the electrically conductive coil, thereby to cause an induction effect within the fluidised bed reactor, such that the induction effect causes electrical current to flow through the electrically conductive carbon material"
+        extracted: true
+        confidence: "high"
+      - pdf: "docs/research/Methane Pyrolysis/iron-catalyzed-methane-pyrolysis-in-a-stratified-fluidized-bed-reactor.pdf (Pathak & McFarland 2024, Energy Fuels 38, 12576)"
+        section: "Conclusions; 1.4"
+        quote: "heat supplied by an externally heated inert solid with sufficient density and size differences to segregate to the lower sections of the fluidized bed reactor"
+        extracted: true
+        confidence: "high"
+    notes: >-
+      A patent shows the design Hazer claims, not that its commercial plant uses
+      it. Pathak & McFarland also report an Australian electrically heated
+      fluidised-bed pilot, and judge electric heating "challenging" at scale.
+    category: "process"
+    model_parameter: "IntegratedSystemConfig.mp_heating_mode"
+    last_reviewed: "2026-12-21"
+
+  mp_induction_efficiency:
+    name: "Induction heating efficiency, electricity to bed heat"
+    value: 0.90
+    unit: "fraction"
+    value_range: [0.60, 0.90]
+    description: >-
+      Fraction of electricity drawn by the induction system that reaches the bed
+      as heat. 0.90 assumes coil and converter cooling heat is recovered into the
+      process; without recovery, figures of about 0.60 are quoted.
+    sources:
+      - url: "https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/10560984"
+        section: "Inductive heater for fluids (patent)"
+        quote: "an overall system efficiency of about 90% can be achieved"
+        extracted: false
+        confidence: "low"
+    notes: >-
+      Weakly sourced: patents and vendor application notes only, none for a
+      graphite fluidised bed. Converter stages alone run 90-97 %. Treat as a
+      sensitivity (0.6-0.9) until a manufacturer or measured figure is found.
+    category: "energy"
+    model_parameter: "IntegratedSystemConfig.mp_induction_efficiency"
+    last_reviewed: "2026-12-21"
+
+  bfbof_co2_intensity:
+    name: "BF-BOF CO2 emissions intensity (comparison baseline)"
+    value: 2.38
+    unit: "t CO2 / t crude steel"
+    value_range: [2.33, 2.65]
+    description: >-
+      worldsteel route-level CO2 intensity for blast furnace - basic oxygen furnace
+      steel, 2025 data. Boundary: worldsteel CO2 data collection methodology -
+      Scope 1, Scope 2 and some Scope 3 (upstream emissions from purchased fuels,
+      alloys and lime), with credits for exported process gases and generated
+      electricity. The expanded GHG indicator (adds CH4, N2O and upstream mining,
+      Scope 3 category 1) is 2.65 t CO2e/t for the same route.
+    sources:
+      - pdf: "docs/research/Methane Pyrolysis/Sustainability-Indicators-2026.pdf (worldsteel, Sustainability Indicators 2026)"
+        page: 5
+        section: "CO2, GHG and energy emissions intensity"
+        quote: "Blast furnace - Basic oxygen furnace (BF-BOF) 2.33 2.34 2.38"
+        extracted: true
+        confidence: "high"
+    notes: >-
+      Data from 92 companies and associations, 51 % of world crude steel (939.4 Mt).
+      Same report: DRI-EAF 1.47 t CO2/t (GHG 1.67), scrap-EAF 0.73 (GHG 0.76),
+      global average 1.95 (GHG 2.17). The model compares it against its
+      cradle-to-gate figure; the model still omits upstream natural gas, so the
+      reduction is an upper bound. Replaced an unsourced 1.8 t/t on 2026-12-21.
+    category: "emissions"
+    model_parameter: "IntegratedSystemConfig.bfbof_co2_kg_per_t_steel"
+    last_reviewed: "2026-12-21"
+
+  dri_eaf_co2_intensity:
+    name: "Conventional DRI-EAF CO2 emissions intensity (second benchmark)"
+    value: 1.47
+    unit: "t CO2 / t crude steel"
+    value_range: [1.43, 1.67]
+    description: >-
+      worldsteel route-level CO2 intensity for direct reduced iron - electric arc
+      furnace steel, 2025 data, on the same boundary as the BF-BOF figure (Scope 1,
+      Scope 2, some Scope 3). The GHG indicator is 1.67 t CO2e/t. Used as a display
+      benchmark only; carbon credits stay on the BF-BOF baseline.
+    sources:
+      - pdf: "docs/research/Methane Pyrolysis/Sustainability-Indicators-2026.pdf (worldsteel, Sustainability Indicators 2026)"
+        page: 5
+        section: "CO2, GHG and energy emissions intensity"
+        quote: "Direct reduced iron (DRI) - EAF 1.43 1.47 1.47"
+        extracted: true
+        confidence: "high"
+    notes: >-
+      The report does not say whether coal-based DRI is in the average. The model's
+      own DRI and EAF blocks, with hydrogen from steam reforming at 9.0 kg CO2/kg H2,
+      give 0.78-1.16 t/t for grids of 150-700 kg CO2/MWh, so 1.47 may flatter the
+      model slightly against a gas-only plant. Same report: DRI-EAF energy intensity
+      22.60 GJ/t, which the model matches at 22.7 GJ/t (HHV, gross).
+      See docs/research/DRI_EAF_BENCHMARK_COMPARISON.md.
+    category: "emissions"
+    model_parameter: "IntegratedSystemConfig.dri_eaf_co2_kg_per_t_steel"
+    last_reviewed: "2026-12-21"
+
   santos_whyalla_gas_contract:
     name: "Santos gas supply to Whyalla — volume and term"
     value: 20
@@ -289,11 +400,13 @@ parameters:
     notes: >-
       PRICE IS NOT DISCLOSED. Triangulated from Climate Energy Finance's estimate
       of A$1.7-2.0bn total taxpayer exposure less ~A$0.5bn pipeline capex, over
-      200 PJ, against an SA delivered gas price of 13 USD/GJ: implies a
-      subsidised delivered price of roughly 5.50-7.00 USD/GJ. The model default of
-      6.5 USD/GJ sits mid-band. Defensible as a SUBSIDISED Whyalla-specific price;
-      NOT defensible as an unsubsidised market price — ACCC has producer offers
-      for 2026 supply at 13.12-13.55 USD/GJ. The counterparty is the SA
+      200 PJ, against an SA delivered gas price of A$13/GJ: implies a
+      subsidised delivered price of roughly A$5.50-7.00/GJ. The model default of
+      A$6.5/GJ sits mid-band (the model's currency is AUD). Defensible as a
+      SUBSIDISED Whyalla-specific price; NOT defensible as an unsubsidised market
+      price — ACCC has producer offers for 2026 supply at A$13.12-13.55/GJ.
+      Currency corrected 2026-10-21: every figure in this derivation is A$; it was
+      previously labelled USD. The counterparty is the SA
       Government, not the steelworks, so the on-sell price is a separate and
       undisclosed political decision.
     category: "commodity"
@@ -303,7 +416,7 @@ parameters:
   australian_gas_contract_price:
     name: "East coast Australian gas — producer contract offers"
     value: 13.55
-    unit: "USD/GJ"
+    unit: "AUD/GJ"
     value_range: [13.0, 15.0]
     description: >-
       Prices offered by producers under long-term contracts for 2026 supply.
@@ -317,10 +430,11 @@ parameters:
         extracted: true
         confidence: "high"
     notes: >-
-      Contracted gas has been steady around 13-15 USD/GJ since falling from the
-      2022-23 peak. Middle East producers pay ~2.20 USD/GJ and North America
-      ~3.00 USD/GJ — that gap is the competitiveness problem the subsidy exists
-      to close.
+      Contracted gas has been steady around A$13-15/GJ since falling from the
+      2022-23 peak (ACCC reports in Australian dollars; this entry was labelled
+      USD until 2026-10-21). Middle East producers pay ~2.20 USD/GJ and North
+      America ~3.00 USD/GJ — that gap is the competitiveness problem the subsidy
+      exists to close; convert before comparing with the A$ figures.
     category: "commodity"
     model_parameter: "ng_price_usd_per_gj"
     last_reviewed: "2026-07-29"

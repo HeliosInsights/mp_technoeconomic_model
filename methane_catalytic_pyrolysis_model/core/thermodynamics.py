@@ -40,29 +40,35 @@ _T_REF = 298.15  # K
 
 
 def _nasa_delta_enthalpy(species_nasa: str, T: float) -> float:
-    """Integrate NASA Cp polynomial to get H(T) - H(298.15) in J/mol."""
-    coef = ThermoDatabase.get_coefficients(species_nasa, T)
+    """H(T) - H(298.15) in J/mol from the NASA polynomials.
 
+    Each end is evaluated with the coefficient set valid at that temperature,
+    using the a6 integration constant so the result is continuous across the
+    1000 K break. Integrating 298 → T with the set for T alone pushes the
+    high-range fit far below its validity range.
+    """
     def _H_over_R(T_val):
-        return (coef.a1 * T_val
-                + coef.a2 * T_val**2 / 2
-                + coef.a3 * T_val**3 / 3
-                + coef.a4 * T_val**4 / 4
-                + coef.a5 * T_val**5 / 5)
+        c = ThermoDatabase.get_coefficients(species_nasa, T_val)
+        return (c.a1 * T_val
+                + c.a2 * T_val**2 / 2
+                + c.a3 * T_val**3 / 3
+                + c.a4 * T_val**4 / 4
+                + c.a5 * T_val**5 / 5
+                + c.a6)
 
     return R * (_H_over_R(T) - _H_over_R(_T_REF))
 
 
 def _nasa_delta_entropy(species_nasa: str, T: float) -> float:
-    """Integrate NASA Cp/T polynomial to get S(T) - S(298.15) in J/mol/K."""
-    coef = ThermoDatabase.get_coefficients(species_nasa, T)
-
+    """S(T) - S(298.15) in J/mol/K, range-correct at each end (see above, a7)."""
     def _S_over_R(T_val):
-        return (coef.a1 * np.log(T_val)
-                + coef.a2 * T_val
-                + coef.a3 * T_val**2 / 2
-                + coef.a4 * T_val**3 / 3
-                + coef.a5 * T_val**4 / 4)
+        c = ThermoDatabase.get_coefficients(species_nasa, T_val)
+        return (c.a1 * np.log(T_val)
+                + c.a2 * T_val
+                + c.a3 * T_val**2 / 2
+                + c.a4 * T_val**3 / 3
+                + c.a5 * T_val**4 / 4
+                + c.a7)
 
     return R * (_S_over_R(T) - _S_over_R(_T_REF))
 

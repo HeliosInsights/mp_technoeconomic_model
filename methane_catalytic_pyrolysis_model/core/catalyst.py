@@ -141,7 +141,7 @@ class CatalystProperties:
         MW = (h2_fraction * mw_h2) + ((1 - h2_fraction) * mw_ch4)
         
         rho_g = (P * MW) / (8.314 * T)
-        mu_g = self._gas_viscosity(T) # Consider mixing rules if high accuracy is needed
+        mu_g = self._gas_viscosity(T)
         
         # 2. Solid properties
         rho_p = self.density
@@ -287,7 +287,7 @@ class CarbonDeposition:
         Returns:
             Carbon purity (wt%)
         """
-        # Based on patent Figure 6: ~90% purity for most conditions
+        # Based on empirical data: ~90% purity for most conditions
         # Slightly higher at elevated temperatures
         
         base_purity = 89.0  # wt%
@@ -406,9 +406,9 @@ class CatalystLifecycle:
     """
     Flow-through catalyst consumption model — pure mass-balance derivation.
 
-    Physical picture
+    Physical description
     ----------------
-    In a methane pyrolysis catalytic process, such as the Hazer fluidised-bed reactor, fresh iron-ore particles enter, deposit
+    In a methane pyrolysis catalytic process, using a fluidised-bed reactor, fresh iron-ore particles enter, deposit
     graphite onto their surface, and the graphite precipitation force fractures
     the particle into micro/nano fragments that leave the reactor embedded in
     the graphite product stream.  The iron is therefore *consumed* at the

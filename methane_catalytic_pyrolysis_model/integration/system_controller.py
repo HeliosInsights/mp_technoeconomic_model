@@ -13,7 +13,9 @@ Mass flow chain:
 Energy flow chain:
   Solar/Wind → consumer electrical loads + TES charge
   Grid       → consumer electrical loads at (1 - renewable_fraction); never TES
-  TES heat → MP(Hazer)reactor (endothermic) + DRI H2 preheat
+  TES heat → DRI H2 preheat, and MP reactor endotherm only when
+             `mp_heating_mode` = 'heated_solids'. In the default 'induction'
+             mode (Hazer, WO 2024/119237) the endotherm is an electrical load.
   TES electricity (TPV) → EAF + MP reactor electrical loads
 
 Every electrical load — furnace, auxiliaries, resistive process heat and TES
@@ -39,8 +41,9 @@ from methane_catalytic_pyrolysis_model.constants.economic import *
 from methane_catalytic_pyrolysis_model.integration.enhanced_analysis import (
     enhance_result,
     build_process_pinch,
-    electric_process_heat_load_kw,
+    electric_process_heat_loads_kw,
     methane_pyrolysis_endotherm_duty_kw,
+    MP_HEATING_MODES,
 )
 
 # Fixed O&M as a fraction of total CAPEX per year. Exported in result['config']
@@ -112,8 +115,9 @@ def _hazer_energy_intensity_kwh_per_kg_h2(
 class IntegratedSystemConfig:
     # Scale
     steel_tpy: float = 100_000
-    operating_hours: float = 8_000
-    plant_availability: float = 0.90
+    operating_hours: float = 8_000   # every unit, including the pyrolysis plant, runs on this
+                                     # (a separate `plant_availability` = 0.90 → 7,884 h was
+                                     # removed 2026-10-21: CH4 and graphite were on different hours)
 
     # Iron ore
     ore_grade_fe: float = 0.67          # DR-grade (67% Fe)
@@ -125,11 +129,15 @@ class IntegratedSystemConfig:
     iron_ore_usd_per_t: float = PRICE_IRON_ORE_USD_PER_TONNE   # DR-pellet price
 
     # Methane Pyrolysis feedstock
-    ng_price_usd_per_gj: float = 6.5   # A$/GJ — Australian contracted long-term (Whyalla/Pilbara)
+    ng_price_usd_per_gj: float = 6.5   # A$/GJ (model currency is AUD) — subsidised Whyalla
+                                       # contract estimate; literature_sources.yaml → santos_whyalla_gas_contract
 
-    # Graphite allocation (fractions, must sum <= 1.0)
+    # Graphite allocation (fractions of total graphite, must sum <= 1.0).
+    # The EAF is not a fraction: it takes exactly its carbon demand (25 kg/t
+    # steel) from the plant's own graphite before anything is sold. Until
+    # 2026-10-21 it got a fixed 2 % (358 t/yr against a 2,500 t/yr demand), and
+    # the other 2,142 t was neither bought nor removed from graphite sales.
     graphite_tes_fraction: float = 0.10    # Into TES medium
-    graphite_eaf_fraction: float = 0.02    # EAF carbon injection
     graphite_battery_fraction: float = 0.05  # Battery-grade anode
     # remainder = concrete/commodity
 
@@ -157,7 +165,15 @@ class IntegratedSystemConfig:
     discount_rate: float = DISCOUNT_RATE
     project_life_years: int = PROJECT_LIFETIME_YEARS
 
-    # CAPEX (USD M)
+    # Steel-side OPEX beyond energy, feedstock and fixed O&M, A$ per tonne of
+    # liquid steel. Defaults are Bhaskar et al. (2022) USD figures converted at
+    # USD_PER_AUD — see constants/economic.py. Until 2026-10-21 none of these
+    # was costed at all.
+    dri_opex_aud_per_t_steel: float = DRI_OPEX_USD_PER_TLS / USD_PER_AUD
+    eaf_opex_aud_per_t_steel: float = EAF_OPEX_USD_PER_TLS / USD_PER_AUD
+    labour_aud_per_t_steel: float = LABOUR_USD_PER_TLS / USD_PER_AUD
+
+    # CAPEX (A$ M)
     capex_mp_reactor_usd_m_per_kt_h2: float = 8.5   # $8.5M per kt/yr H2 capacity (NOAK)
     capex_dri_usd_m_per_kt_dri: float = 0.8    # $0.8M/kt — literature H2-DRI + 4× small-scale penalty
     capex_eaf_usd_m_per_kt_steel: float = 0.6  # $0.6M/kt — literature greenfield EAF + 4× small-scale penalty
@@ -181,6 +197,14 @@ class IntegratedSystemConfig:
     # 0 = HYBRIT-style fossil-free pellet (assumes upstream decarbonised separately).
     pellet_upstream_co2_kg_per_t_steel: float = 120.0
     #
+    # BF-BOF comparison baseline, kg CO2/t steel. worldsteel 2025 BF-BOF CO2
+    # intensity (Scope 1+2 + some Scope 3) — compared against this system's
+    # cradle-to-gate figure. See constants/economic.py → BFBOF_CO2_KG_PER_T_STEEL.
+    bfbof_co2_kg_per_t_steel: float = BFBOF_CO2_KG_PER_T_STEEL
+    # Second benchmark: conventional DRI-EAF (worldsteel 2025, same boundary).
+    # Display only — carbon credits stay on the BF-BOF baseline.
+    dri_eaf_co2_kg_per_t_steel: float = DRI_EAF_CO2_KG_PER_T_STEEL
+    #
     # DRI shaft H2 excess factor (lambda_h2). Rosner 2024 finds 21–30% optimal
     # for break-even LCOH; higher excess increases recycle compression and
     # pre-heat duty without proportionate metallisation gain.
@@ -200,6 +224,20 @@ class IntegratedSystemConfig:
     # DRI and EAF are mature technologies — no FOAK premium applied.
     # 1.0 = NOAK (default), 1.3 = late-FOAK, 1.5 = FOAK (DOE H2A / IEA), 1.8 = aggressive FOAK.
     foak_capex_multiplier_hazer: float = 1.0
+
+    # How heat enters the MP reactor — see enhanced_analysis.MP_HEATING_MODES.
+    #   'induction'     (default): Hazer's design, WO 2024/119237. The endotherm
+    #                   is an electrical load; TES serves only the DRI heat duty.
+    #   'heated_solids': Pathak & McFarland 2024 two-component bed. Stored heat
+    #                   reheats a circulating inert solid, so TES serves the
+    #                   endotherm too. Reproduces results before 2026-12-21.
+    mp_heating_mode: str = 'induction'
+    # Electricity to bed heat for induction heating. Weakly sourced: patents and
+    # vendor notes give 60-90 % overall; 0.90 needs the coil and converter
+    # cooling heat recovered. Run 0.6-0.9 as a sensitivity. Only used in
+    # 'induction' mode.
+    mp_induction_efficiency: float = 0.90
+
     # TES: sized from thermal duty, not from graphite output
     tes_storage_hours: float = 12.0             # Hours of process heat to store (overnight solar gap)
     capex_tes_usd_per_kwh_th: float = 15.0      # $/kWh_th — Antorra solid-carbon heat-only target
@@ -368,7 +406,7 @@ class IntegratedSystemController:
             h2_production_kg_per_h=h2_production_kg_per_h,
             ng_price_usd_per_gj=cfg.ng_price_usd_per_gj,
             electricity_price_usd_per_mwh=cfg.electricity_price_usd_per_mwh,
-            plant_availability=cfg.plant_availability,
+            plant_availability=cfg.operating_hours / 8760.0,
             graphite_price_usd_per_kg=cfg.graphite_price_commodity_usd_per_t / 1000.0,
             carbon_credit_usd_per_tonne_co2=cfg.carbon_credit_usd_per_t,
             grid_emissions_intensity_kg_co2_per_mwh=cfg.grid_emissions_kg_co2_per_mwh,
@@ -431,15 +469,11 @@ class IntegratedSystemController:
         # Step 4: Graphite allocation across 4 markets
         # ---------------------------------------------------------------
         total_graphite_tpy = graphite_tpy_hazer
+        # EAF carbon comes off the top; any shortfall is bought in (below).
+        alloc_eaf_carbon = min(eaf_carbon_needed_tpy, total_graphite_tpy)
         alloc_tes = total_graphite_tpy * cfg.graphite_tes_fraction
-        alloc_eaf_carbon = total_graphite_tpy * cfg.graphite_eaf_fraction
         alloc_battery = total_graphite_tpy * cfg.graphite_battery_fraction
-        alloc_commodity = total_graphite_tpy * (
-            1.0 - cfg.graphite_tes_fraction
-            - cfg.graphite_eaf_fraction
-            - cfg.graphite_battery_fraction
-        )
-        alloc_commodity = max(0.0, alloc_commodity)
+        alloc_commodity = max(0.0, total_graphite_tpy - alloc_eaf_carbon - alloc_tes - alloc_battery)
 
         graphite_revenue_tes = alloc_tes * cfg.graphite_price_tes_usd_per_t
         graphite_revenue_eaf = alloc_eaf_carbon * cfg.graphite_price_eaf_usd_per_t
@@ -452,7 +486,7 @@ class IntegratedSystemController:
             + graphite_revenue_commodity
         )
 
-        # Blended graphite price (USD/t) for reference
+        # Blended graphite price (A$/t) for reference
         blended_graphite_price = (
             total_graphite_revenue_usd / total_graphite_tpy
             if total_graphite_tpy > 0 else 0.0
@@ -465,8 +499,10 @@ class IntegratedSystemController:
         # The TES supplies high-temperature heat to:
         #   (a) Methane-pyrolysis reactor endothermic duty (from MP plant
         #       energy_balance: reactor duty net of internal product-stream
-        #       heat recovery — ≈ 5.4 kWh_th/kg H₂ at base config)
-        #   (b) DRI H₂ preheating (from dri_result)
+        #       heat recovery — ≈ 5.4 kWh_th/kg H₂ at base config) — ONLY in
+        #       `mp_heating_mode` = 'heated_solids'. Under 'induction' (default)
+        #       the endotherm is an electrical load (Step 6b).
+        #   (b) DRI H₂ preheating (from dri_result) — in both modes
         #
         # Sizing basis: total heat demand × storage hours × renewable fraction
         #   At 100% RE: full storage needed — no grid backup, TES bridges all overnight gaps
@@ -481,10 +517,8 @@ class IntegratedSystemController:
         # heat recovery. Falls back to a literature-anchored ratio only if
         # the physics model failed (analytical fallback path).
         if hazer_success and 'energy_balance' in (hazer_result or {}):
-            _eb = hazer_result['energy_balance']
-            hazer_thermal_kw_prelim = max(
-                0.0,
-                (_eb.get('reactor_duty_mw', 0.0) - _eb.get('heat_recovery_mw', 0.0)) * 1000
+            hazer_thermal_kw_prelim = methane_pyrolysis_endotherm_duty_kw(
+                hazer_result['energy_balance']
             )
         else:
             # Analytical fallback: reaction enthalpy ΔH ≈ 74.8 kJ/mol CH₄
@@ -494,7 +528,18 @@ class IntegratedSystemController:
         # Credit recoverable waste heat (hot DRI + steam) against TES duty
         dri_waste_heat_recovered_kw = dri_result['energy_flows']['waste_heat_available_kW']
         dri_net_heat_after_recovery_kw = max(0.0, dri_net_heat_kw - dri_waste_heat_recovered_kw)
-        total_process_heat_kw = hazer_thermal_kw_prelim + dri_net_heat_after_recovery_kw
+        # The heat TES is sized against. Under induction the reactor endotherm
+        # arrives electrically, so stored heat cannot serve it and it is left
+        # out; only the DRI duty is stored for.
+        if cfg.mp_heating_mode not in MP_HEATING_MODES:
+            raise ValueError(
+                f"mp_heating_mode must be one of {MP_HEATING_MODES}, got {cfg.mp_heating_mode!r}"
+            )
+        tes_serves_endotherm = cfg.mp_heating_mode == 'heated_solids'
+        total_process_heat_kw = (
+            (hazer_thermal_kw_prelim if tes_serves_endotherm else 0.0)
+            + dri_net_heat_after_recovery_kw
+        )
 
         # TES must bridge the RE generation gap (overnight / wind lull).
         # Fraction of that gap covered by TES = renewable_fraction (grid covers the rest).
@@ -563,21 +608,26 @@ class IntegratedSystemController:
             ch4_feed_tpy=_ch4_feed_tpy_prelim,
             operating_hours=cfg.operating_hours,
         )
-        _gross_heat_mwh_yr = (
-            methane_pyrolysis_endotherm_duty_kw(_ch4_feed_tpy_prelim, cfg.operating_hours)
-            + dri_net_heat_kw
-        ) * cfg.operating_hours / 1000
-        process_heat_elec_kw = (
-            electric_process_heat_load_kw(
-                gross_heat_demand_mwh_yr=_gross_heat_mwh_yr,
+        # In 'induction' mode the reactor endotherm is drawn here as an induction
+        # load, and only the DRI duty is left for TES and resistive top-up.
+        _heat_loads = (
+            electric_process_heat_loads_kw(
+                mp_heat_mwh_yr=hazer_thermal_kw_prelim * cfg.operating_hours / 1000,
+                dri_heat_mwh_yr=dri_net_heat_kw * cfg.operating_hours / 1000,
                 heat_recovered_mwh_yr=(
                     _pinch_prelim['heat_recovery_potential_kW'] * cfg.operating_hours / 1000
                 ),
                 tes_capacity_mwh_th=tes_capacity_mwh_th,
                 operating_hours=cfg.operating_hours,
+                mp_heating_mode=cfg.mp_heating_mode,
+                induction_efficiency=cfg.mp_induction_efficiency,
             )
-            if cfg.electrify_process_heat else 0.0
+            if cfg.electrify_process_heat
+            else {'induction_kw': 0.0, 'resistive_kw': 0.0, 'total_kw': 0.0}
         )
+        mp_induction_elec_kw = _heat_loads['induction_kw']
+        process_heat_resistive_elec_kw = _heat_loads['resistive_kw']
+        process_heat_elec_kw = _heat_loads['total_kw']
 
         # ---------------------------------------------------------------
         # Step 6c: Surplus hot gas charges the TES directly
@@ -657,7 +707,7 @@ class IntegratedSystemController:
         # ---------------------------------------------------------------
         # Step 9: CAPEX / OPEX
         # ---------------------------------------------------------------
-        # CAPEX components (USD M). FOAK uplift applies to Hazer only.
+        # CAPEX components (A$ M). FOAK uplift applies to Hazer only.
         #
         # Scale economics: the per-unit rates are calibrated at the 100 kt/yr steel
         # case and carry a small-scale penalty. Applying them linearly at commercial
@@ -686,7 +736,7 @@ class IntegratedSystemController:
         # Direct (battery-limits installed) cost — the sum of the unit rates above.
         # THIS is the basis the per-unit $/t and $/kg rates are defined on; any
         # external benchmark must be normalised to the same basis before it can be
-        # compared. See docs/CAPEX_BENCHMARK_COMPARISON.md.
+        # compared. See docs/research/CAPEX_BENCHMARK_COMPARISON.md.
         capex_direct_usd_m = (
             capex_mp_reactor_usd_m
             + capex_dri_usd_m
@@ -736,12 +786,27 @@ class IntegratedSystemController:
         # Fixed O&M — single source of truth, also exported in result['config']
         fixed_om_usd_yr = total_capex_usd_m * 1e6 * FIXED_OM_FRACTION
 
+        # EAF injection carbon at the EAF transfer price. The graphite it comes
+        # from is credited at the same price in Step 4, so own-supplied carbon
+        # nets to zero; the cost of graphite NOT sold to the market is what
+        # remains. Any shortfall beyond own graphite is bought at the same price.
+        eaf_carbon_cost_usd_yr = eaf_carbon_needed_tpy * cfg.graphite_price_eaf_usd_per_t
+
+        # Steel-side consumables and labour (A$/t steel × steel)
+        steel_consumables_usd_yr = (
+            cfg.dri_opex_aud_per_t_steel + cfg.eaf_opex_aud_per_t_steel
+        ) * cfg.steel_tpy
+        labour_usd_yr = cfg.labour_aud_per_t_steel * cfg.steel_tpy
+
         total_opex_usd_yr = (
             ng_cost_usd_yr
             + iron_ore_cost_usd_yr
             + catalyst_cost_usd_yr
             + elec_cost_usd_yr
             + fixed_om_usd_yr
+            + eaf_carbon_cost_usd_yr
+            + steel_consumables_usd_yr
+            + labour_usd_yr
         )
 
         # Total annual cost
@@ -753,12 +818,19 @@ class IntegratedSystemController:
         steel_revenue_usd_yr = cfg.steel_tpy * cfg.steel_price_usd_per_t
         graphite_revenue_usd_yr = total_graphite_revenue_usd
 
-        # Carbon credits: total Scope 1+2 reduction vs BF-BOF baseline
-        # BF-BOF: ~1.8 t CO2/t steel; this system: EAF Scope 1 + grid Scope 2
+        # Carbon credits: reduction vs the BF-BOF baseline, on matched boundaries.
+        # BF-BOF: worldsteel 2025 CO2 intensity (Scope 1+2 + some Scope 3,
+        # `cfg.bfbof_co2_kg_per_t_steel`). This system: cradle-to-gate = EAF
+        # Scope 1 + grid Scope 2 + ore pelletising upstream. Until 2026-12-21 this
+        # was a flat 1.8 t/t against Scope 1+2 only. Upstream natural gas is
+        # still not booked here, so the reduction remains an upper bound.
         grid_emissions_tpy = grid_mwh_yr * cfg.grid_emissions_kg_co2_per_mwh / 1000
-        bfbof_baseline_emissions_tpy = cfg.steel_tpy * 1.8
+        bfbof_baseline_emissions_tpy = cfg.steel_tpy * cfg.bfbof_co2_kg_per_t_steel / 1000
         system_scope12_tpy = eaf_co2_tpy + grid_emissions_tpy
-        emission_reduction_tpy = bfbof_baseline_emissions_tpy - system_scope12_tpy
+        pellet_upstream_tpy = cfg.pellet_upstream_co2_kg_per_t_steel * cfg.steel_tpy / 1000
+        emission_reduction_tpy = (
+            bfbof_baseline_emissions_tpy - system_scope12_tpy - pellet_upstream_tpy
+        )
         # Carbon credits scale with renewable fraction: green steel credit schemes
         # require demonstrable clean-energy credentials. At 0% renewable (full
         # grid), no green premium claim can be made; at 100% RE the full
@@ -866,6 +938,12 @@ class IntegratedSystemController:
                 'graphite_total_tpy': total_graphite_tpy,
                 'iron_ore_tpy': iron_ore_tpy,
                 'ch4_feed_tpy': ch4_tpy_calc,
+                'ch4_converted_tpy': hazer_result.get('mass_balance', {}).get(
+                    'ch4_consumed_kg_h', h2_production_kg_per_h * MP_CH4_PER_KG_H2
+                ) * cfg.operating_hours / 1000,
+                'ch4_purged_tpy': hazer_result.get('mass_balance', {}).get(
+                    'ch4_purged_kg_h', 0.0
+                ) * cfg.operating_hours / 1000,
                 'h2_production_kg_per_h': h2_production_kg_per_h,
                 # DRI off-gas and EAF process losses (authoritative — from
                 # DRIReactor and ElectricArcFurnace modules; close the mass balance)
@@ -899,8 +977,18 @@ class IntegratedSystemController:
                 'dri_aux_kw': dri_aux_kw,
                 'dri_waste_heat_kw': dri_waste_heat_kw,
                 'dri_waste_heat_recovered_kw': dri_waste_heat_recovered_kw,
-                # Direct electric resistive heating for the process heat that
-                # neither TES nor heat recovery covers. Part of total_elec_demand.
+                # Electric process heating for the heat that neither TES nor
+                # heat recovery covers: induction for the reactor endotherm (in
+                # 'induction' mode) plus resistive top-up of the TES-servable
+                # duty. `process_heat_elec_*` is the sum; part of total_elec_demand.
+                'mp_heating_mode': cfg.mp_heating_mode,
+                'mp_induction_efficiency': cfg.mp_induction_efficiency,
+                'mp_induction_elec_kw': mp_induction_elec_kw,
+                'mp_induction_elec_mwh_yr': mp_induction_elec_kw * cfg.operating_hours / 1000,
+                'process_heat_resistive_elec_kw': process_heat_resistive_elec_kw,
+                'process_heat_resistive_elec_mwh_yr': (
+                    process_heat_resistive_elec_kw * cfg.operating_hours / 1000
+                ),
                 'process_heat_elec_kw': process_heat_elec_kw,
                 'process_heat_elec_mwh_yr': process_heat_elec_kw * cfg.operating_hours / 1000,
                 # `total_elec_demand` includes TES charging; `consumer_elec_demand`
@@ -934,11 +1022,13 @@ class IntegratedSystemController:
                 'total_energy_input_mwh_yr': total_energy_input_mwh_yr,
                 'total_useful_energy_out_mwh_yr': total_useful_energy_out_mwh_yr,
                 # Hazer-only electrical energy intensity (kWh_e per kg H₂ produced).
-                # Endothermic duty (thermal) is supplied via TES charged
+                # 'heated_solids': endothermic duty is supplied via TES charged
                 # electrically. Dividing by TES_EFFICIENCY_HEAT (0.90) is correct
                 # and is NOT a misapplied charge efficiency: delivering Q of heat
                 # requires Q/0.90 drawn from the store, which requires
                 # Q/0.90/TES_EFFICIENCY_CHARGE (=1.00) of electricity in.
+                # 'induction': the duty is drawn through the coil at
+                # `mp_induction_efficiency` instead.
                 # Now reconciled with validate_hazer_presentation.py: adds PSA,
                 # site auxiliaries, and H₂ delivery compression to match
                 # Hazer slide 10 (8–10 kWh/kg vs SMR 13).
@@ -946,6 +1036,10 @@ class IntegratedSystemController:
                     hazer_thermal_kw=hazer_thermal_kw,
                     hazer_aux_elec_kw=hazer_aux_elec_kw,
                     h2_production_kg_per_h=h2_production_kg_per_h,
+                    tes_efficiency=(
+                        TES_EFFICIENCY_HEAT if tes_serves_endotherm
+                        else cfg.mp_induction_efficiency
+                    ),
                 ),
                 # MP plant electrical breakdown — needed by the TES merit-dispatch
                 # so it can route TPV electricity to PSA / site aux / H₂ compression
@@ -969,9 +1063,9 @@ class IntegratedSystemController:
                 'battery_tpy': alloc_battery,
                 'commodity_tpy': alloc_commodity,
                 'tes_fraction': cfg.graphite_tes_fraction,
-                'eaf_fraction': cfg.graphite_eaf_fraction,
+                'eaf_fraction': alloc_eaf_carbon / total_graphite_tpy if total_graphite_tpy else 0.0,
                 'battery_fraction': cfg.graphite_battery_fraction,
-                'commodity_fraction': 1.0 - cfg.graphite_tes_fraction - cfg.graphite_eaf_fraction - cfg.graphite_battery_fraction,
+                'commodity_fraction': alloc_commodity / total_graphite_tpy if total_graphite_tpy else 0.0,
             },
 
             'graphite_revenue': {
@@ -984,7 +1078,7 @@ class IntegratedSystemController:
             },
 
             'economics': {
-                # CAPEX (USD M)
+                # CAPEX (A$ M)
                 'capex_mp_reactor_usd_m': capex_mp_reactor_usd_m,
                 'capex_dri_usd_m': capex_dri_usd_m,
                 'capex_eaf_usd_m': capex_eaf_usd_m,
@@ -1000,14 +1094,17 @@ class IntegratedSystemController:
                 'total_capex_usd_m': total_capex_usd_m,
                 # Annualised CAPEX
                 'annual_capex_usd_m': annual_capex_usd / 1e6,
-                # OPEX (USD M/yr)
+                # OPEX (A$ M/yr)
                 'ng_cost_usd_m_yr': ng_cost_usd_yr / 1e6,
                 'iron_ore_cost_usd_m_yr': iron_ore_cost_usd_yr / 1e6,
                 'catalyst_cost_usd_m_yr': catalyst_cost_usd_yr / 1e6,
                 'elec_cost_usd_m_yr': elec_cost_usd_yr / 1e6,
                 'fixed_om_usd_m_yr': fixed_om_usd_yr / 1e6,
+                'eaf_carbon_cost_usd_m_yr': eaf_carbon_cost_usd_yr / 1e6,
+                'steel_consumables_usd_m_yr': steel_consumables_usd_yr / 1e6,
+                'labour_usd_m_yr': labour_usd_yr / 1e6,
                 'total_opex_usd_m_yr': total_opex_usd_yr / 1e6,
-                # Revenues (USD M/yr)
+                # Revenues (A$ M/yr)
                 'steel_revenue_usd_m_yr': steel_revenue_usd_yr / 1e6,
                 'graphite_revenue_usd_m_yr': graphite_revenue_usd_yr / 1e6,
                 'carbon_credit_revenue_usd_m_yr': carbon_credit_revenue_usd_yr / 1e6,

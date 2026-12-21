@@ -67,19 +67,23 @@ GOODS = [
 TES_CYCLES_PER_YEAR = 350
 TES_DEPTH_OF_DISCHARGE = 0.90
 
-# Endothermic reaction duty: CH4 -> C + 2H2, dH = +74.8 kJ/mol.
-_DH_PYROLYSIS_J_PER_MOL = 74_800.0
-_MW_CH4_KG_PER_MOL = 0.016
+def methane_pyrolysis_endotherm_duty_kw(plant_energy_balance: Dict[str, Any]) -> float:
+    """Net thermal duty of the pyrolysis reactor in kW. Single source of truth.
 
+    Taken from `MP_catalyst_Plant.calculate_energy_balance`: feed sensible heat
+    (preheat → reactor T) plus reaction heat at reactor T (Kirchhoff-corrected,
+    on CH4 actually converted) less 70 % recovery from the hot H2 + graphite.
+    It is the same duty TES is sized on.
 
-def methane_pyrolysis_endotherm_duty_kw(ch4_feed_tpy: float, operating_hours: float) -> float:
-    """Endothermic reaction duty in kW. Single source of truth.
+    Until 2026-10-21 this was ΔH(298 K) = 74.8 kJ/mol applied to all feed CH4,
+    purged gas included — 7 % below the plant's own net duty, while TES sizing
+    used the plant figure. ΔH at 950 °C is 90.6 kJ/mol.
 
     Supplied at ~950 C by TES discharge or direct electric resistive heating —
     never by CH4 combustion, which would create Scope-1 CO2 and burn the product.
     """
-    ch4_kg_s = ch4_feed_tpy * 1000.0 / (operating_hours * 3600.0) if operating_hours else 0.0
-    return ch4_kg_s * _DH_PYROLYSIS_J_PER_MOL / _MW_CH4_KG_PER_MOL / 1000.0
+    eb = plant_energy_balance
+    return max(0.0, (eb.get('reactor_duty_mw', 0.0) - eb.get('heat_recovery_mw', 0.0)) * 1000.0)
 
 
 def build_process_pinch(
@@ -207,23 +211,98 @@ def tes_annual_heat_delivery(tes_capacity_mwh_th: float, heat_demand_mwh_yr: flo
     return min(throughput * TES_EFFICIENCY_HEAT, max(heat_demand_mwh_yr, 0.0))
 
 
-def electric_process_heat_load_kw(
+# How heat enters the methane-pyrolysis reactor. Decides whether TES can serve
+# the endotherm at all.
+#
+#   'induction'     — Hazer's design. WO 2024/119237 heats the fluidised bed by
+#                     induction: an AC coil drives current through the bed's
+#                     conductive carbon. The endotherm is therefore an
+#                     ELECTRICAL load at the moment of use; stored heat cannot
+#                     reach it. TES serves only the DRI heat duty.
+#   'heated_solids' — Pathak & McFarland (2024), Energy Fuels 38, 12576: a dense
+#                     inert solid is drawn from the bed bottom, reheated outside
+#                     the reactor and returned. Stored heat can reheat it, so
+#                     TES serves the endotherm and the DRI duty alike. This was
+#                     the model's only behaviour before 2026-12-21. The solids
+#                     loop itself carries no separate CAPEX.
+MP_HEATING_MODES = ('induction', 'heated_solids')
+
+
+def split_process_heat(
     *,
-    gross_heat_demand_mwh_yr: float,
+    mp_heat_mwh_yr: float,
+    dri_heat_mwh_yr: float,
+    heat_recovered_mwh_yr: float,
+    mp_heating_mode: str,
+) -> Dict[str, float]:
+    """Onsite process heat after recovery, split by what may serve it.
+
+    Recovered heat is credited pro-rata to the two duties, so the split never
+    changes the total. Returns MWh_th/yr:
+      `tes_servable`   — heat TES may deliver (the store's sink);
+      `induction_heat` — reactor heat that must arrive by induction (0 unless
+                         mode is 'induction');
+      `mp_onsite`, `dri_onsite` — each duty after its share of recovery.
+    """
+    if mp_heating_mode not in MP_HEATING_MODES:
+        raise ValueError(
+            f"mp_heating_mode must be one of {MP_HEATING_MODES}, got {mp_heating_mode!r}"
+        )
+    mp = max(mp_heat_mwh_yr, 0.0)
+    dri = max(dri_heat_mwh_yr, 0.0)
+    gross = mp + dri
+    onsite = max(gross - max(heat_recovered_mwh_yr, 0.0), 0.0)
+    keep = onsite / gross if gross > 0 else 0.0
+    mp_onsite, dri_onsite = mp * keep, dri * keep
+    if mp_heating_mode == 'induction':
+        tes_servable, induction_heat = dri_onsite, mp_onsite
+    else:
+        tes_servable, induction_heat = onsite, 0.0
+    return {
+        'tes_servable': tes_servable,
+        'induction_heat': induction_heat,
+        'mp_onsite': mp_onsite,
+        'dri_onsite': dri_onsite,
+    }
+
+
+def electric_process_heat_loads_kw(
+    *,
+    mp_heat_mwh_yr: float,
+    dri_heat_mwh_yr: float,
     heat_recovered_mwh_yr: float,
     tes_capacity_mwh_th: float,
     operating_hours: float,
-) -> float:
-    """Process heat served by neither TES nor recovery, as an electrical load.
+    mp_heating_mode: str,
+    induction_efficiency: float,
+) -> Dict[str, float]:
+    """Process heat served by neither TES nor recovery, as electrical loads (kW_e).
 
-    Modelled as direct electric resistive heating: it joins `total_elec_demand`
-    and is therefore split between renewable and grid by `renewable_fraction`,
-    sized into the renewable build, billed at the grid rate, and carries Scope-2
-    emissions — exactly like any other electrical load.
+    Two parts, both on the busbar and therefore split renewable/grid by
+    `renewable_fraction`, billed for the grid share and carrying Scope-2:
+      `induction_kw` — the reactor endotherm in 'induction' mode, drawn at
+                       1 / `induction_efficiency` per unit of heat;
+      `resistive_kw` — what the TES-servable duty still lacks after TES
+                       delivers, at ~100 % (resistive).
+    `total_kw` is their sum.
     """
-    onsite = max(gross_heat_demand_mwh_yr - heat_recovered_mwh_yr, 0.0)
-    residual = max(onsite - tes_annual_heat_delivery(tes_capacity_mwh_th, onsite), 0.0)
-    return residual * 1000.0 / operating_hours if operating_hours else 0.0
+    if not 0.0 < induction_efficiency <= 1.0:
+        raise ValueError(f"induction_efficiency must be in (0, 1], got {induction_efficiency}")
+    split = split_process_heat(
+        mp_heat_mwh_yr=mp_heat_mwh_yr,
+        dri_heat_mwh_yr=dri_heat_mwh_yr,
+        heat_recovered_mwh_yr=heat_recovered_mwh_yr,
+        mp_heating_mode=mp_heating_mode,
+    )
+    servable = split['tes_servable']
+    resistive_mwh = max(servable - tes_annual_heat_delivery(tes_capacity_mwh_th, servable), 0.0)
+    induction_mwh = split['induction_heat'] / induction_efficiency
+    to_kw = 1000.0 / operating_hours if operating_hours else 0.0
+    return {
+        'induction_kw': induction_mwh * to_kw,
+        'resistive_kw': resistive_mwh * to_kw,
+        'total_kw': (induction_mwh + resistive_mwh) * to_kw,
+    }
 
 
 # Energy-balance node identifiers. Index order is the Sankey draw order.
@@ -377,13 +456,40 @@ def build_energy_balance(result: Dict[str, Any], cfg) -> Dict[str, Any]:
         _link(EB_RE_GEN, tgt, re_direct_mwh * frac, 'Renewable → electricity')
         _link(EB_GRID, tgt, grid_direct_mwh * frac, 'Grid → electricity')
         _link(EB_TES, tgt, tes_elec_out_mwh * frac, 'TES → electricity (TPV)')
+    # Where TES heat and electric heat land depends on how the reactor is heated.
+    # 'heated_solids': both split pro-rata by duty, as recovered heat always is.
+    # 'induction': TES heat can reach only the DRI; the reactor receives its
+    # induction heat; the resistive remainder tops up the DRI. Induction heat is
+    # the reactor's duty after its share of recovery — the same split the
+    # controller sized the load on — and coil/converter losses go to EB_LOSS so
+    # the electric-heating node still closes.
+    induction_elec_mwh = max(ef.get('mp_induction_elec_mwh_yr', 0.0), 0.0)
+    if induction_elec_mwh > 0.0:
+        induction_heat_mwh = split_process_heat(
+            mp_heat_mwh_yr=mp_heat_mwh,
+            dri_heat_mwh_yr=dri_heat_mwh,
+            heat_recovered_mwh_yr=waste_heat_mwh,
+            mp_heating_mode='induction',
+        )['induction_heat']
+        induction_heat_mwh = min(induction_heat_mwh, suppl_heat_mwh)
+        tes_heat_to = {EB_DRI: tes_heat_out_mwh}
+        suppl_heat_to = {
+            EB_MP: induction_heat_mwh,
+            EB_DRI: max(suppl_heat_mwh - induction_heat_mwh, 0.0),
+        }
+        induction_loss_mwh = max(induction_elec_mwh - induction_heat_mwh, 0.0)
+    else:
+        tes_heat_to = {t: tes_heat_out_mwh * f for t, f in heat_share.items()}
+        suppl_heat_to = {t: suppl_heat_mwh * f for t, f in heat_share.items()}
+        induction_loss_mwh = 0.0
     for tgt, frac in heat_share.items():
-        _link(EB_TES, tgt, tes_heat_out_mwh * frac, 'TES → process heat')
+        _link(EB_TES, tgt, tes_heat_to.get(tgt, 0.0), 'TES → process heat')
         _link(EB_WASTE, tgt, waste_heat_mwh * frac, 'Recovered waste heat → process')
-        _link(EB_SUPPL, tgt, suppl_heat_mwh * frac,
+        _link(EB_SUPPL, tgt, suppl_heat_to.get(tgt, 0.0),
               'Electric process heating → process' if electrified
               else 'Supplementary heat → process')
     _link(EB_TES, EB_LOSS, tes_loss_mwh, 'TES round-trip loss & uncycled charge')
+    _link(EB_SUPPL, EB_LOSS, induction_loss_mwh, 'Induction heating loss')
 
     # `id` is the stable key renderers style and lay out against — never match on
     # `label`, which is display text and will change.
@@ -450,6 +556,9 @@ def build_energy_balance(result: Dict[str, Any], cfg) -> Dict[str, Any]:
         'tes_elec_delivered_mwh_yr': tes_elec_out_mwh,
         'tes_loss_mwh_yr': tes_loss_mwh,
         'supplementary_heat_mwh_yr': suppl_heat_mwh,
+        # Electricity drawn for induction minus the heat it puts into the bed.
+        # Zero in 'heated_solids' mode, where all electric heat is resistive.
+        'induction_loss_mwh_yr': induction_loss_mwh,
         'electric_process_heat_mwh_yr': electric_heat_mwh,
         'process_heat_electrified': electrified,
         'feedstock_ch4_mwh_yr': max(ef.get('ng_energy_mwh_yr', 0.0), 0.0),
@@ -507,9 +616,9 @@ def enhance_result(result: Dict[str, Any], cfg) -> Dict[str, Any]:
         ch4_feed_tpy=mf['ch4_feed_tpy'],
         operating_hours=operating_hours,
     )
-    methane_pyrolysis_endotherm_kw = methane_pyrolysis_endotherm_duty_kw(
-        mf['ch4_feed_tpy'], operating_hours
-    )
+    # The controller's figure, from the plant energy balance (see
+    # methane_pyrolysis_endotherm_duty_kw) — not recomputed here.
+    methane_pyrolysis_endotherm_kw = ef['hazer_thermal_kw']
     methane_pyrolysis_endotherm_mwh_yr = (
         methane_pyrolysis_endotherm_kw * operating_hours / 1000.0
     )
@@ -593,15 +702,19 @@ def enhance_result(result: Dict[str, Any], cfg) -> Dict[str, Any]:
     ef['methane_pyrolysis_endotherm_kw']      = methane_pyrolysis_endotherm_kw
     ef['methane_pyrolysis_endotherm_mwh_yr']  = methane_pyrolysis_endotherm_mwh_yr
 
-    # Demand-sized alternative (the run_full_model_test methodology).
-    # Methane Pyrolysis  endothermic demand is a TES heat load (electric, no combustion)
-    # so it is added to onsite heat demand alongside the DRI process heat.
+    # The heat TES may serve — the same split the controller used to size the
+    # electric heating loads, so the two cannot drift. In 'heated_solids' mode
+    # it is the endotherm plus the DRI duty, net of recovery; in 'induction'
+    # mode the endotherm arrives electrically and only the DRI share remains.
     dri_annual_mwh = (
         ef.get('dri_net_heat_kw', 0.0) * operating_hours / 1000
     )
-    onsite_heat_demand_mwh = max(
-        dri_annual_mwh + methane_pyrolysis_endotherm_mwh_yr - hr_recovery_mwh_yr, 0.0
-    )
+    onsite_heat_demand_mwh = split_process_heat(
+        mp_heat_mwh_yr=methane_pyrolysis_endotherm_mwh_yr,
+        dri_heat_mwh_yr=dri_annual_mwh,
+        heat_recovered_mwh_yr=hr_recovery_mwh_yr,
+        mp_heating_mode=cfg.mp_heating_mode,
+    )['tes_servable']
     # Onsite electricity sink for TES dispatch via TPV (η ≈ 35%).
     # Includes EAF + MP plant aux (PSA, site aux, H₂ compression) + DRI aux
     # so the merit-dispatch step can route any residual TES throughput
@@ -745,6 +858,14 @@ def enhance_result(result: Dict[str, Any], cfg) -> Dict[str, Any]:
                 em['emissions_intensity_kg_co2_per_t_steel']
                 + em['pellet_upstream_kg_co2_per_t_steel']
             )
+        # Keep the headline reduction on the same (cradle-to-gate) figure, so it
+        # agrees with the goods table and the dashboards after TES displacement.
+        # Carbon-credit revenue was fixed in the controller and is not re-run.
+        if 'bfbof_baseline_emissions_tpy' in em:
+            em['emission_reduction_tpy'] = (
+                em['bfbof_baseline_emissions_tpy']
+                - em.get('cradle_to_gate_kg_co2_per_t_steel', 0.0) * cfg.steel_tpy / 1000
+            )
         em['tes_grid_emissions_savings_tpy'] = grid_emissions_savings_tpy
 
     # ------------------------------------------------------------------
@@ -861,12 +982,18 @@ def enhance_result(result: Dict[str, Any], cfg) -> Dict[str, Any]:
     #      demand). Without this the pyrolysis plant would consume 950 °C reaction
     #      heat and never pay for it, and LCOH would be flat on renewable_fraction
     #      and electricity price for that duty.
+    #      In 'induction' mode MP carries its whole induction load and none of the
+    #      resistive top-up, which then serves only the DRI duty.
     _mp_heat_mwh = max(ef.get('methane_pyrolysis_endotherm_mwh_yr', 0.0), 0.0)
     _dri_heat_mwh = max(ef.get('dri_net_heat_kw', 0.0) * operating_hours / 1000.0, 0.0)
     _gross_heat = _mp_heat_mwh + _dri_heat_mwh
+    _mp_resistive_share = (
+        _mp_heat_mwh / _gross_heat
+        if cfg.mp_heating_mode == 'heated_solids' and _gross_heat > 0 else 0.0
+    )
     mp_process_heat_elec_mwh_yr = (
-        ef.get('process_heat_elec_mwh_yr', 0.0) * (_mp_heat_mwh / _gross_heat)
-        if _gross_heat > 0 else 0.0
+        ef.get('mp_induction_elec_mwh_yr', 0.0)
+        + ef.get('process_heat_resistive_elec_mwh_yr', 0.0) * _mp_resistive_share
     )
 
     mp_elec_mwh_yr    = ef.get('mp_aux_elec_mwh_yr', 0.0) + mp_process_heat_elec_mwh_yr
@@ -986,7 +1113,47 @@ def enhance_result(result: Dict[str, Any], cfg) -> Dict[str, Any]:
     delta_vs_greenh2 = lcop_integrated - GREEN_H2_DRI_EAF_LCOP_USD_PER_T
     delta_vs_market  = lcop_integrated - PRICE_STEEL_USD_PER_TONNE
 
+    # Emissions avoided vs BF-BOF, per tonne of steel and per unit of goods.
+    # Same basis as the headline `emission_reduction_tpy`: worldsteel's 2025
+    # BF-BOF CO2 intensity (Scope 1+2 + some Scope 3) against this system's
+    # cradle-to-gate figure (EAF direct + grid + ore pelletising). Read from
+    # `result['emissions']`, which is final by this point, so the column follows
+    # every input that moves emissions (renewable fraction, grid factor, heating
+    # mode, EAF carbon oxidation, pellet upstream).
+    #
+    # Boundary caveat (SUPERVISOR_REVIEW issue 5 / action 7): the model side
+    # still omits upstream natural gas (production, processing, methane
+    # leakage), which worldsteel's CO2 indicator counts for purchased fuels.
+    # Treat the result as an upper bound on the saving until it is booked.
+    _em = result.get('emissions', {})
+    bfbof_kg_co2_per_t = (
+        _em.get('bfbof_baseline_emissions_tpy', 0.0) * 1000.0 / steel_tpy
+        if steel_tpy else 0.0
+    )
+    model_kg_co2_per_t = _em.get('cradle_to_gate_kg_co2_per_t_steel', 0.0)
+    co2_avoided_kg_per_t = bfbof_kg_co2_per_t - model_kg_co2_per_t
+    co2_reduction_pct = (
+        co2_avoided_kg_per_t / bfbof_kg_co2_per_t * 100.0 if bfbof_kg_co2_per_t else 0.0
+    )
+    # Second benchmark: conventional DRI-EAF (worldsteel 2025, same boundary as
+    # BF-BOF). Display only — carbon credits stay on the BF-BOF baseline.
+    dri_eaf_kg_co2_per_t = float(getattr(cfg, 'dri_eaf_co2_kg_per_t_steel', 0.0))
+    co2_avoided_vs_dri_eaf_kg_per_t = dri_eaf_kg_co2_per_t - model_kg_co2_per_t
+    co2_reduction_vs_dri_eaf_pct = (
+        co2_avoided_vs_dri_eaf_kg_per_t / dri_eaf_kg_co2_per_t * 100.0
+        if dri_eaf_kg_co2_per_t else 0.0
+    )
+
     goods_impact = {
+        'bfbof_kg_co2_per_t_steel':     bfbof_kg_co2_per_t,
+        'model_kg_co2_per_t_steel':     model_kg_co2_per_t,
+        'co2_avoided_kg_per_t_steel':   co2_avoided_kg_per_t,
+        'co2_reduction_pct':            co2_reduction_pct,
+        'dri_eaf_kg_co2_per_t_steel':           dri_eaf_kg_co2_per_t,
+        'co2_avoided_vs_dri_eaf_kg_per_t_steel': co2_avoided_vs_dri_eaf_kg_per_t,
+        'co2_reduction_vs_dri_eaf_pct':         co2_reduction_vs_dri_eaf_pct,
+        'emissions_basis':              ('Cradle-to-gate (EAF direct + grid + ore pelletising) '
+                                         'vs worldsteel 2025 BF-BOF and DRI-EAF CO₂ intensity'),
         'lcop_integrated_usd_per_t':  lcop_integrated,
         'delta_vs_bfbof_usd_per_t':   delta_vs_bfbof,
         'delta_vs_greenh2_usd_per_t': delta_vs_greenh2,
@@ -1007,6 +1174,10 @@ def enhance_result(result: Dict[str, Any], cfg) -> Dict[str, Any]:
                 'premium_vs_market_usd':  steel_t * delta_vs_market,
                 'pct_of_unit_price':      (steel_t * delta_vs_bfbof) / unit_price * 100
                                           if unit_price else 0.0,
+                'co2_avoided_t':          steel_t * co2_avoided_kg_per_t / 1000.0,
+                'co2_bfbof_t':            steel_t * bfbof_kg_co2_per_t / 1000.0,
+                'co2_model_t':            steel_t * model_kg_co2_per_t / 1000.0,
+                'co2_avoided_vs_dri_eaf_t': steel_t * co2_avoided_vs_dri_eaf_kg_per_t / 1000.0,
             }
             for name, steel_t, unit_price in GOODS
         ],

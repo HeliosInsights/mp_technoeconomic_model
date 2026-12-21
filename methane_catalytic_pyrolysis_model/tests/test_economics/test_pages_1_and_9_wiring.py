@@ -98,9 +98,17 @@ def test_page9_seeded_defaults_match_the_model():
 
 
 def test_page9_graphite_ratio_respects_stoichiometry():
-    """2.979 kg C/kg H2 is the mass-balance ceiling from CH4."""
+    """2.979 kg C per kg of H2 *made in the reactor* is the ceiling from CH4.
+
+    Per kg of H2 *delivered* it is higher by 1/PSA recovery (3.31 at 90 %),
+    because the PSA slip was also made from methane. Until 2026-10-21 this test
+    applied the ceiling to delivered H2, which only passed because the plant's
+    hydrogen balance did not close.
+    """
     mf = IntegratedSystemController(IntegratedSystemConfig()).run()["mass_flows"]
-    assert mf["graphite_total_tpy"] / mf["h2_for_dri_tpy"] <= 2.979 + 1e-6
+    carbon_converted = mf["ch4_converted_tpy"] * 12.011 / 16.043
+    assert mf["graphite_total_tpy"] <= carbon_converted * (1 + 1e-9)
+    assert mf["graphite_total_tpy"] / mf["h2_for_dri_tpy"] <= 2.979 / 0.90 + 1e-6
 
 
 def test_page9_lcop_sweep_follows_ore_type():

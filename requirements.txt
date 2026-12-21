@@ -26,7 +26,22 @@ matplotlib>=3.7
 
 # --- Dashboard analysis features ---------------------------------------------
 SALib>=1.4                    # Sobol sensitivity — Scenario Explorer
-pulp>=2.7                     # graphite allocation LP; falls back to scipy.linprog
+
+# --- Standalone tools (NOT on the dashboard path) -----------------------------
+# The integrated model allocates graphite by fixed fractions in
+# system_controller.py; `optimization/graphite_allocation.py` is a separate
+# optimiser nothing in app/ calls. Listed because it is imported unguarded by
+# the test suite, not because the app needs it — the app runs fine without it.
+#
+# Upper bound is deliberate, and is not a one-line fix to lift. PuLP 4.0 removes
+# BOTH things the module relies on:
+#   - PULP_CBC_CMD          -> COIN_CMD
+#   - LpVariable(name, ...) -> prob.add_variable(name, ...)
+# and COIN_CMD needs a SYSTEM cbc binary (apt coinor-cbc / `pulp[cbc]`), where
+# PULP_CBC_CMD uses the one PuLP bundles. Migrating therefore adds a non-Python
+# dependency for every user of a public repo. Verified 2026-08-15 on PuLP 3.3.2:
+# COIN_CMD is unavailable here ("cannot execute cbc"), PULP_CBC_CMD works.
+pulp>=2.7,<4
 
 # --- Optional ----------------------------------------------------------------
 # Not required to run the app. Every import of these is wrapped in try/except

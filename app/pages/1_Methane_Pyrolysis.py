@@ -210,7 +210,7 @@ with left:
     
     st.divider()
     
-st.markdown("**Revenue by market segment (USD M/yr)**")
+st.markdown("**Revenue by market segment (AUD M/yr)**")
 seg_cols = st.columns(4)
 seg_cols[0].metric("TES",       f"${gr['tes_usd_m_yr']:.1f}M", help="Graphite sold into thermal energy storage markets (assumed $400/t)")
 seg_cols[1].metric("EAF C",     f"${gr['eaf_usd_m_yr']:.1f}M", help="Graphite sold for electric arc furnace carbon injection")

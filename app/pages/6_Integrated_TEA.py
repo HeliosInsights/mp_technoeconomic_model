@@ -13,7 +13,7 @@ import numpy as np
 from app.utils.theme import inject_theme
 from app.utils.model_runner import run_model, default_result, chart_layout
 from app.utils.sidebar import (reactor_type_indicator, steel_scale_slider,
-                               iron_ore_type_indicator)
+                               iron_ore_type_indicator, HEATING_MODE_LABELS)
 
 st.set_page_config(page_title="Integrated TEA", layout="wide")
 inject_theme()
@@ -63,6 +63,30 @@ with st.spinner("Running base-case model…"):
                   carbon_credit_usd_per_t=cc_price, mp_reactor_type=_rtype)
 e  = r["economics"]
 S  = r["config"]["steel_tpy"]
+
+# Read-only: the emissions assumptions behind the CO₂ column of the goods table.
+# Every value is read back from the model result, so the panel shows what was
+# actually used rather than restating defaults.
+with st.sidebar:
+    st.divider()
+    st.subheader("Emissions assumptions")
+    _em  = r.get("emissions", {})
+    _gi0 = r.get("goods_impact", {})
+    _heat_mode = r.get("energy_flows", {}).get("mp_heating_mode", "induction")
+    st.caption(
+        "Read-only — the values this page's CO₂ figures are built on.  \n"
+        f"• Renewable share of electricity: **{r['config'].get('renewable_fraction', 0) * 100:.0f}%**  \n"
+        f"• Grid emissions factor: **{_em.get('grid_emissions_kg_co2_per_mwh', 0):,.0f} kg CO₂/MWh**  \n"
+        f"• Reactor heating: **{HEATING_MODE_LABELS.get(_heat_mode, _heat_mode)}** (set on Home)  \n"
+        f"• EAF carbon oxidised to CO₂: **{_em.get('eaf_carbon_oxidation_fraction', 0) * 100:.0f}%**  \n"
+        f"• Ore pelletising (upstream): **{_em.get('pellet_upstream_kg_co2_per_t_steel', 0):,.0f} kg CO₂/t**  \n"
+        f"• MP-DRI-EAF, Scope 1+2: **{_em.get('emissions_intensity_kg_co2_per_t_steel', 0):,.0f} kg CO₂/t**  \n"
+        f"• MP-DRI-EAF, cradle-to-gate: **{_em.get('cradle_to_gate_kg_co2_per_t_steel', 0):,.0f} kg CO₂/t** (compared)  \n"
+        f"• BF-BOF baseline: **{_gi0.get('bfbof_kg_co2_per_t_steel', 0):,.0f} kg CO₂/t** (worldsteel 2025)  \n"
+        f"• DRI-EAF benchmark: **{_gi0.get('dri_eaf_kg_co2_per_t_steel', 0):,.0f} kg CO₂/t** (worldsteel 2025)  \n"
+        "• Not yet counted: upstream natural gas  \n"
+        f"• Compared on: {_gi0.get('emissions_basis', '—')}"
+    )
 _grid_pct = int(round((1 - r["config"].get("renewable_fraction", 0.80)) * 100))
 
 # CRF and the O&M rate come from the model config — never hard-code them here.
@@ -77,8 +101,10 @@ _om_pct = r["config"].get("fixed_om_fraction", 0.02) * 100
 def per_t(x_m):
     return x_m * 1e6 / S
 
-# Use commodity-only graphite credit + catalyst so bars sum to lcop_integrated (matches Home page)
-_graphite_credit_m = e.get("graphite_commodity_credit_usd_yr", e["graphite_revenue_usd_m_yr"] * 1e6) / 1e6
+# Every cost line, actual graphite revenue, and the two integration savings —
+# so the bars sum exactly to lcop_integrated (pinned by
+# test_page6_waterfall_reconciles). Until 2026-10-21 the bars used a $500/t
+# credit on all graphite and omitted the savings, and did not reconcile.
 GREEN = {
     "CAPEX: EAF":                        per_t(e["capex_eaf_usd_m"])    * CRF,
     "CAPEX: DRI":                        per_t(e["capex_dri_usd_m"])    * CRF,
@@ -90,8 +116,13 @@ GREEN = {
     "Natural gas (feed)":                per_t(e["ng_cost_usd_m_yr"]),
     f"Grid electricity ({_grid_pct}%)":  per_t(e["elec_cost_usd_m_yr"]),
     "Catalyst (iron ore)":               per_t(e.get("catalyst_cost_usd_m_yr", 0)),
-    "Graphite credit":                   -per_t(_graphite_credit_m),
+    "EAF carbon (own graphite)":         per_t(e["eaf_carbon_cost_usd_m_yr"]),
+    "DRI & EAF consumables":             per_t(e["steel_consumables_usd_m_yr"]),
+    "Labour (steel plant)":              per_t(e["labour_usd_m_yr"]),
+    "Graphite revenue":                  -per_t(e["graphite_revenue_usd_m_yr"]),
     "Carbon credits":                    -per_t(e["carbon_credit_revenue_usd_m_yr"]),
+    "Heat integration saving":           -e["heat_integration_saving_per_t_steel"],
+    "Graphite internal saving":          -e["graphite_saving_per_t_steel"],
 }
 GREEN_TOTAL = e.get("lcop_integrated_usd_per_t", e["LCOP_steel_usd_per_t"])
 
@@ -495,7 +526,7 @@ if years:
     fig_dcf.update_layout(
         title="Cumulative cashflow S-curve",
         xaxis_title="Project year",
-        yaxis=dict(title="Cumulative USD (M)", tickprefix="$", ticksuffix="M",
+        yaxis=dict(title="Cumulative AUD (M)", tickprefix="$", ticksuffix="M",
                    gridcolor="#eee5e9", automargin=True),
         yaxis2=dict(title="Annual FCF (M)", overlaying="y", side="right",
                     tickprefix="$", ticksuffix="M", showgrid=False),
@@ -518,9 +549,20 @@ if goods:
     delta_green = gi.get("delta_vs_greenh2_usd_per_t", 0.0)
     delta_mkt   = gi.get("delta_vs_market_usd_per_t", 0.0)
 
-    gcol1, gcol2, gcol3 = st.columns(3)
+    gcol1, gcol2, gcol3, gcol4, gcol5 = st.columns(5)
     def fmt_delta(v):
         return f"−${abs(v):.0f}/t  (cheaper)" if v < 0 else f"+${v:.0f}/t"
+
+    def fmt_co2_change_kg(avoided):
+        """Change vs a benchmark, kg/t: a saving shows as −, an increase as +."""
+        return f"{-avoided:+,.0f} kg/t".replace("-", "−")
+
+    def fmt_pct_change(reduction_pct):
+        return f"{-reduction_pct:+.1f}%".replace("-", "−")
+
+    def fmt_co2_t(v):
+        """Tonnes CO₂, precision suited to the size (cars ~1 t, ships ~10⁴ t)."""
+        return f"{v:,.0f} t" if abs(v) >= 100 else f"{v:,.2f} t"
 
     gcol1.metric("vs BF-BOF",        fmt_delta(delta_bfbof),
                  delta=f"{delta_bfbof:+.0f}", delta_color="inverse" if delta_bfbof > 0 else "normal")
@@ -528,6 +570,25 @@ if goods:
                  delta=f"{delta_green:+.0f}", delta_color="inverse" if delta_green > 0 else "normal")
     gcol3.metric("vs Market Steel",  fmt_delta(delta_mkt),
                  delta=f"{delta_mkt:+.0f}", delta_color="inverse" if delta_mkt > 0 else "normal")
+    _co2_bf   = gi.get("bfbof_kg_co2_per_t_steel", 0.0)
+    _co2_mod  = gi.get("model_kg_co2_per_t_steel", 0.0)
+    _co2_pct  = gi.get("co2_reduction_pct", 0.0)
+    gcol4.metric("CO₂ vs BF-BOF",
+                 fmt_co2_change_kg(gi.get('co2_avoided_kg_per_t_steel', 0.0)),
+                 delta=fmt_pct_change(_co2_pct), delta_color="inverse",
+                 help=f"BF-BOF {_co2_bf:,.0f} kg CO₂/t (worldsteel 2025) vs MP-DRI-EAF "
+                      f"{_co2_mod:,.0f} kg CO₂/t (cradle-to-gate). Updates with renewable "
+                      "fraction, grid emissions factor, reactor heating mode and pellet "
+                      "upstream — see Emissions assumptions in the sidebar.")
+    _co2_dri     = gi.get("dri_eaf_kg_co2_per_t_steel", 0.0)
+    _co2_dri_pct = gi.get("co2_reduction_vs_dri_eaf_pct", 0.0)
+    gcol5.metric("CO₂ vs DRI-EAF",
+                 fmt_co2_change_kg(gi.get('co2_avoided_vs_dri_eaf_kg_per_t_steel', 0.0)),
+                 delta=fmt_pct_change(_co2_dri_pct), delta_color="inverse",
+                 help=f"Conventional DRI-EAF {_co2_dri:,.0f} kg CO₂/t (worldsteel 2025, "
+                      f"same boundary as BF-BOF) vs MP-DRI-EAF {_co2_mod:,.0f} kg CO₂/t "
+                      "(cradle-to-gate). The route Hazer's hydrogen most directly "
+                      "displaces. Display only — carbon credits use the BF-BOF baseline.")
 
     import pandas as pd
     df = pd.DataFrame([
@@ -539,6 +600,12 @@ if goods:
             "vs Green H₂":          f"${g.get('premium_vs_greenh2_usd', 0):+,.0f}",
             "vs Market Steel":      f"${g.get('premium_vs_market_usd', 0):+,.0f}",
             "% of unit price":      f"{g['pct_of_unit_price']:.2f}%",
+            "CO₂ avoided vs BF-BOF": (
+                f"{fmt_co2_t(g.get('co2_avoided_t', 0.0))}  ({fmt_pct_change(_co2_pct)})"
+            ),
+            "CO₂ avoided vs DRI-EAF": (
+                f"{fmt_co2_t(g.get('co2_avoided_vs_dri_eaf_t', 0.0))}  ({fmt_pct_change(_co2_dri_pct)})"
+            ),
         }
         for g in goods
     ])
@@ -547,7 +614,17 @@ if goods:
     st.caption(
         "Delta = Hazer integrated LCOP minus benchmark × steel content per unit. "
         "Negative values mean Hazer steel is cheaper than that reference. "
-        "For light-steel goods (EVs, houses) the pass-through is sub-1%."
+        "For light-steel goods (EVs, houses) the pass-through is sub-1%.  \n"
+        f"**CO₂ avoided** = steel content × (benchmark − MP-DRI-EAF {_co2_mod:,.0f}) "
+        f"kg CO₂/t, against BF-BOF {_co2_bf:,.0f} and conventional DRI-EAF {_co2_dri:,.0f} "
+        "— worldsteel's 2025 CO₂ intensities by route (Sustainability Indicators 2026: "
+        "Scope 1, 2 and some Scope 3, i.e. upstream of purchased fuels, alloys and lime). "
+        "The DRI-EAF average may include coal-based DRI; against a gas-only DRI plant "
+        "(~1.0–1.2 t/t on the model's own blocks) the saving is smaller. "
+        "The model side is cradle-to-gate: "
+        "EAF direct + grid electricity + ore pelletising. Upstream natural gas (production "
+        "and methane leakage) is not yet counted on the model side, so read this as an "
+        "upper bound on the saving."
     )
 
 st.divider()

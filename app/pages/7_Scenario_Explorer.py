@@ -184,7 +184,8 @@ row2[1].metric("CO₂ abated vs BF-BOF",
           f"{em['emission_reduction_tpy']/1e3:.0f} kt/yr",
           f"baseline {em['bfbof_baseline_emissions_tpy']/1e3:.0f} kt/yr → "
           f"{(em['bfbof_baseline_emissions_tpy']-em['emission_reduction_tpy'])/1e3:.0f} kt/yr",
-          help="BF-BOF baseline (1.8 t CO₂/t steel) minus this system's total Scope 1+2 emissions.", height='stretch')
+          help="BF-BOF baseline (worldsteel 2025: 2.38 t CO₂/t steel) minus this system's "
+               "cradle-to-gate emissions (Scope 1+2 + ore pelletising).", height='stretch')
 row2[2].metric("Scope-1 CO₂",
           f"{em.get('scope1_co2_kg_per_t_steel', 0):.1f} kg/t",
           "EAF carbon injection (50% oxidised)",

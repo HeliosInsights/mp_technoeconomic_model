@@ -16,7 +16,7 @@ import plotly.graph_objects as go
 from app.utils.model_runner import run_model
 from app.utils.theme import inject_theme, PROCESS_FLOW_HTML
 from app.utils.sidebar import (reactor_type_indicator, steel_scale_slider,
-                               iron_ore_type_select)
+                               iron_ore_type_select, HEATING_MODE_LABELS)
 from app.utils.energy_flow import energy_flow_figure
 
 # ── Page config ──────────────────────────────────────────────────────────────
@@ -116,6 +116,25 @@ with st.sidebar:
         ),
     )
     st.session_state["mp_reactor_type"] = _rtype_sel
+    if "mp_heating_mode" not in st.session_state:
+        st.session_state["mp_heating_mode"] = "induction"
+    _heat_modes = list(HEATING_MODE_LABELS)
+    st.session_state["mp_heating_mode"] = st.radio(
+        "How the reactor is heated",
+        options=_heat_modes,
+        index=_heat_modes.index(st.session_state["mp_heating_mode"]),
+        format_func=HEATING_MODE_LABELS.get,
+        help=(
+            "**Induction (Hazer)** — the fluidised bed is heated by induction "
+            "through its conductive carbon (Hazer patent WO 2024/119237). The "
+            "reaction heat is an electrical load, so thermal storage serves "
+            "only the DRI heat duty.\n\n"
+            "**Heated solids (TES-fed)** — a circulating inert solid is reheated "
+            "outside the reactor and returned (Pathak & McFarland 2024). Stored "
+            "heat can reheat it, so thermal storage serves the reaction heat "
+            "too. Not Hazer's design; the solids loop carries no separate CAPEX."
+        ),
+    )
     st.divider()
     st.subheader("Plant scale")
     steel_tpy = steel_scale_slider()
@@ -218,7 +237,8 @@ row2 = st.columns(3)
 row2[0].metric("Graphite Output",   f"{mf['graphite_total_tpy']/1e3:.1f} kt/yr",
           help="Solid graphite co-product from methane pyrolysis",height='stretch')
 row2[1].metric("CO₂ Reduction",     f"{em['emission_reduction_tpy']/1e3:.0f} kt/yr",
-          f"{em['emissions_intensity_kg_co2_per_t_steel']:.0f} kg CO₂/t vs 1,800 BF-BOF",
+          f"{em.get('cradle_to_gate_kg_co2_per_t_steel', 0):.0f} vs "
+          f"{em['bfbof_baseline_emissions_tpy'] * 1000 / r['config']['steel_tpy']:,.0f} kg CO₂/t BF-BOF",
           help="Scope 1+2 emissions vs BF-BOF baseline",height='stretch')
 row2[2].metric("Total CAPEX",       f"${e['total_capex_usd_m']:.0f}M",
           help="Total capital expenditure across all plant components",height='stretch')
@@ -460,9 +480,16 @@ with tab_en:
                 f"**Electric process heating ({_suppl_gwh:,.0f} GWh/yr, {_share:.0f}% of process "
                 "heat demand)** is the duty that neither TES nor waste-heat recovery covers \u2014 TES "
                 "is sized as a bridging buffer (`tes_storage_hours` \u00d7 `renewable_fraction`), not "
-                "to carry annual heat load. It is modelled as direct electric resistive heating, "
-                "so it sits inside `total_elec_demand`, splits renewable/grid on the sidebar "
-                "slider, sizes into the renewable build, and carries Scope-2 emissions.\n\n"
+                "to carry annual heat load. "
+                + (
+                    "The reactor's reaction heat is drawn by **induction** (Hazer's design), which "
+                    "stored heat cannot serve, so TES covers only the DRI duty and the rest of the "
+                    "DRI duty is direct electric resistive heating. "
+                    if r["energy_flows"].get("mp_heating_mode") == "induction"
+                    else "It is modelled as direct electric resistive heating. "
+                )
+                + "The load sits inside `total_elec_demand`, splits renewable/grid on the "
+                "sidebar slider, sizes into the renewable build, and carries Scope-2 emissions.\n\n"
                 "Charging the store is also part of `total_elec_demand`, but it is carried "
                 "entirely by renewables — a thermal battery absorbs surplus that would "
                 "otherwise be curtailed — so it adds no grid purchase and no Scope-2. High-grade "
@@ -538,7 +565,7 @@ st.subheader(f"Cost & Revenue Summary  ({_steel_kt:.0f} kt/yr steel, NG ${ng_pri
 col_a, col_b = st.columns(2)
 
 with col_a:
-    st.markdown("**CAPEX (USD millions)**")
+    st.markdown("**CAPEX (AUD millions)**")
     capex_data = {
         "Methane Pyrolysis Plant": e["capex_mp_reactor_usd_m"],
         "DRI Shaft Furnace":       e["capex_dri_usd_m"],
@@ -552,7 +579,7 @@ with col_a:
         cols[1].markdown(f"**${val:.0f}M**")
 
 with col_b:
-    st.markdown("**Annual OPEX & Revenue (USD millions/yr)**")
+    st.markdown("**Annual OPEX & Revenue (AUD millions/yr)**")
     cc_label = (f"Carbon Credits  (@ ${cc_price}/t CO₂)" if inc_cc
                 else "Carbon Credits  (toggle off)")
     opex_data = {
@@ -560,7 +587,10 @@ with col_b:
         "Iron Ore (DR-grade, DRI feed)":     -e["iron_ore_cost_usd_m_yr"],
         "Iron-ore Catalyst":  -e.get("catalyst_cost_usd_m_yr", 0.0),
         "Electricity (grid top-up)":         -e["elec_cost_usd_m_yr"],
-        "Fixed O&M (4% CAPEX)":             -e["fixed_om_usd_m_yr"],
+        f"Fixed O&M ({r['config'].get('fixed_om_fraction', 0.02) * 100:.0f}% CAPEX)": -e["fixed_om_usd_m_yr"],
+        "EAF carbon (own graphite)":         -e["eaf_carbon_cost_usd_m_yr"],
+        "DRI & EAF consumables":             -e["steel_consumables_usd_m_yr"],
+        "Labour (steel plant)":              -e["labour_usd_m_yr"],
         "Graphite Revenue":                  +e["graphite_revenue_usd_m_yr"],
         cc_label:                            +e["carbon_credit_revenue_usd_m_yr"],
         "Steel Revenue":                     +e["steel_revenue_usd_m_yr"],

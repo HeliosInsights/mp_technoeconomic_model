@@ -59,15 +59,11 @@ class DRIConfiguration:
     target_metallization: float = DRI_METALLIZATION_TYP
     ore_type: str = DEFAULT_IRON_ORE_TYPE
     # Drives reduction stoichiometry and reaction enthalpy — see
-    # constants/process.py → IRON_ORE_TYPES. Until 2026-08-05 this field existed
-    # but was never read: the stoichiometry was hardcoded to Fe₂O₃ and the value
-    # was only copied into a reporting dict. Setting it to "magnetite" now
-    # actually changes the hydrogen demand (−11.1% per tonne of Fe).
+    # constants/process.py → IRON_ORE_TYPES.
     ore_grade: float = 0.65  # Fe content by mass fraction (e.g. 0.65 = 65% Fe, 0.67 = DR-grade)
-                              # NOT Fe₂O₃ fraction — callers pass Fe grade directly
     lambda_h2: float = 1.20  # Excess H₂ factor (actual/stoichiometric).
                               # Industrial shaft furnaces recycle unreacted H₂, so net H₂
-                              # consumed ≈ stoichiometric; lambda affects feed rate, not net cost.
+
 
 
 
@@ -76,7 +72,6 @@ class DRIReactor:
     Direct Reduced Iron (DRI) reactor model
 
     Models the hydrogen-based reduction of iron ore to metallic iron.
-    Supports both shaft furnace and rotary kiln configurations.
     """
 
     def __init__(self, config: Optional[DRIConfiguration] = None):
@@ -87,11 +82,6 @@ class DRIReactor:
             config: DRIConfiguration object. If None, uses defaults.
         """
         self.config = config if config is not None else DRIConfiguration()
-
-        # Resolve the iron-oxide feedstock once. Fail loudly on an unknown type
-        # rather than silently falling back to hematite — a silent fallback would
-        # reproduce the exact bug this replaced, where ore_type looked like it
-        # worked and changed nothing.
         key = str(self.config.ore_type).strip().lower()
         if key not in IRON_ORE_TYPES:
             raise ValueError(
@@ -194,11 +184,6 @@ class DRIReactor:
         #   Fe in ore = ore_mass × ore_grade
         #   Fe needed = m_dot_Fe
         #   ∴ ore_mass = m_dot_Fe / ore_grade
-        #
-        # PREVIOUS BUG: code divided m_dot_Fe2O3 by ore_grade, which is only
-        # correct if ore_grade = Fe₂O₃ fraction (not Fe fraction). Fe₂O₃ fraction
-        # = Fe_fraction × MW(Fe₂O₃)/(2×MW(Fe)) = Fe_fraction × 1.430, so the old
-        # code produced ore_mass 1.43× too high for DR-grade (67% Fe) ore.
         m_dot_ore = m_dot_Fe / self.config.ore_grade  # kg ore/s  ← FIXED
 
         # ── Step 5: H₂ feed (stoichiometric + excess) ───────────────────────

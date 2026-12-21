@@ -125,11 +125,6 @@ TES_ROUND_TRIP_EFFICIENCY = 0.60    # 60% overall
 # on the way IN: 1 MWh_e delivered to the heaters is 1 MWh_th stored. This is
 # the only charge-side value in the repo with a stated basis — the sizing LP
 # carries the same number as `ETA_TES_CHARGE` (optimization/re_sizing.py).
-#
-# Do NOT reuse TES_EFFICIENCY_HEAT here. It is discharge-side, and applying it
-# to charging would inflate the charging load by 11%. `energy/tes_battery.py`
-# applies sqrt(TES_ROUND_TRIP_EFFICIENCY) = 0.775 on charge, but that module is
-# a separate standalone model and is not on the integrated path.
 TES_EFFICIENCY_CHARGE = 1.00
 
 # Operating temperature
@@ -159,11 +154,8 @@ HX_EFFICIENCY_HIGH = 0.90  # 90% (best case)
 HX_DELTA_T_MIN_C = 20      # °C (minimum approach temperature for pinch analysis)
 
 # Minimum source temperature that can usefully charge the TES.
-# The store's job is to deliver the methane-pyrolysis endotherm, so a heat source
-# must be hotter than the reactor's top operating temperature plus the exchanger
-# approach. Surplus process heat BELOW this line cannot charge it — you cannot
-# heat a store with gas cooler than the duty it has to serve. Of the recoverable
-# streams only the EAF off-gas (1650 °C) has a segment above it; DRI top-gas
+# Surplus process heat BELOW this line cannot charge the TES. Of the recoverable
+# streams only the EAF off-gas (1650 °C) has a segment above the heating threshold; DRI top-gas
 # tops out at 450 °C and is ineligible entirely.
 TES_T_CHARGE_MIN_C = MP_T_MAX_C + HX_DELTA_T_MIN_C  # 1020 °C
 
@@ -208,18 +200,16 @@ IRON_BENEFICIATION_FACTOR = 6.9  # Upgrade from 12.9% to 88.8% Fe
 # ============================================================================
 # Iron Ore Feedstock Types
 # ============================================================================
-# The DRI shaft reduces an iron oxide with H2, one mol H2 per mol of lattice
-# oxygen. The oxygen-to-iron ratio is therefore the parameter that sets hydrogen
-# demand — and it differs materially between ores:
+# The DRI shaft reduces an iron oxide with H2, one mol H2 per mol of oxygen.
+# The oxygen-to-iron ratio is therefore the parameter that sets hydrogen
+# demand — and it differs between ores:
 #
 #   hematite   Fe2O3 + 3H2 -> 2Fe + 3H2O    O:Fe = 1.500
 #   magnetite  Fe3O4 + 4H2 -> 3Fe + 4H2O    O:Fe = 1.333   <- 11.1% less H2
 #   wustite    FeO   +  H2 ->  Fe +  H2O    O:Fe = 1.000
 #
 # This matters for Whyalla specifically: the Middleback Ranges deposits are
-# MAGNETITE, while the model defaulted to hematite (seaborne DR pellet) and had
-# the stoichiometry hardcoded. `ore_type` existed as a config field but was never
-# read — it was copied into a reporting dict and nothing else.
+# MAGNETITE, while the model defaults to hematite.
 #
 # Reduction enthalpies are computed from standard enthalpies of formation at
 # 298 K with H2O as vapour:

@@ -25,10 +25,24 @@ DEFAULT_STEEL_KT = 100
 REFERENCE_STEEL_KT = 100
 
 
+HEATING_MODE_LABELS = {
+    'induction':     'Induction (Hazer)',
+    'heated_solids': 'Heated solids (TES-fed)',
+}
+
+
 def reactor_type_indicator() -> str:
-    """Read-only reactor badge; returns the current reactor type."""
+    """Read-only reactor badge; returns the current reactor type.
+
+    Also shows the reactor heating mode, which `run_model` applies to every page
+    from session state.
+    """
     rtype = st.session_state.get('mp_reactor_type', 'CC-MPR')
-    st.sidebar.caption(f"⚙️ Reactor: **{_REACTOR_LABELS[rtype]}** — change on Home page")
+    heating = st.session_state.get('mp_heating_mode', 'induction')
+    st.sidebar.caption(
+        f"⚙️ Reactor: **{_REACTOR_LABELS[rtype]}**, heated by "
+        f"**{HEATING_MODE_LABELS[heating]}** — change on Home page"
+    )
     return rtype
 
 

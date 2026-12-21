@@ -88,9 +88,14 @@ def test_pinch_caption_is_rendered_not_asserted():
 
 
 def test_tpv_electricity_appears_only_once_heat_sink_saturates():
-    """Dispatch is sink-limited: heat first at ~90%, then TPV at ~35%."""
+    """Dispatch is sink-limited: heat first at ~90%, then TPV at ~35%.
+
+    The saturation point sits at ~3.0× at base config (2.999× since the
+    2026-10-21 graphite-thermo fix raised the MP duty), so `below` is taken
+    well clear of it rather than on it.
+    """
     below = IntegratedSystemController(
-        IntegratedSystemConfig(steel_tpy=100_000, tes_oversize_factor=3.0)
+        IntegratedSystemConfig(steel_tpy=100_000, tes_oversize_factor=2.5)
     ).run()["energy_flows"]
     above = IntegratedSystemController(
         IntegratedSystemConfig(steel_tpy=100_000, tes_oversize_factor=4.0)

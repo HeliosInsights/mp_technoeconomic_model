@@ -24,7 +24,7 @@ from methane_catalytic_pyrolysis_model.core.reactors import FluidizedBedReactor,
 from methane_catalytic_pyrolysis_model.core.catalyst import CatalystProperties, CatalystLifecycle
 from methane_catalytic_pyrolysis_model.economics import LCOH, GraphiteLedger, FinancialParameters
 from methane_catalytic_pyrolysis_model.constants.process import MP_CH4_PER_KG_H2, MP_C_PER_KG_H2
-from methane_catalytic_pyrolysis_model.constants.physical import MW_CH4, MW_H2, R,H2_HHV_MJ_PER_KG,CH4_HHV_MJ_PER_KG,H2_HHV_MWH_PER_KG
+from methane_catalytic_pyrolysis_model.constants.physical import MW_CH4, MW_CO2, MW_H2, R,H2_HHV_MJ_PER_KG,CH4_HHV_MJ_PER_KG,H2_HHV_MWH_PER_KG
 
 @dataclass
 class MethanePyrolysisPlantConfig:
@@ -95,14 +95,9 @@ class MethanePyrolysisPlantConfig:
     psa_electricity_mwh_per_tonne_h2: float = 0.08
 
     # Economic parameters
-    # Updated based on Hazer's commercial announcements (2024-2025):
     # - NPV: $80-100M USD for 50,000+ t/year plant (20-year license)
     # - H2 production costs: $1.00/kg (US), $1.50-2.30/kg (Europe/Australia)
-    # - Without graphite credit: $1.20-1.30/kg H2
     # - Graphite value: $200-300/tonne ($0.20-0.30/kg) conservative estimate
-    #
-    # Back-calculated CAPEX to match Hazer's announced production costs
-    # This represents commercial-scale modular plants, not FOAK academic estimates
     capex_usd_per_tpd_h2: float = 2.8e6  # $2.8M per tonne/day H2 capacity (calibrated to Hazer data)
     fixed_opex_percent_capex: float = 0.02  # 2% of CAPEX per year
     plant_availability: float = 0.90  # 90% uptime
@@ -116,7 +111,7 @@ class MethanePyrolysisPlantConfig:
 
     # Market prices — Australian base case, aligned with IntegratedSystemConfig defaults.
     # Override per region: US Henry Hub ng=$3.5/GJ; European grid ~220 g CO2/MWh.
-    ng_price_usd_per_gj: float = 6.5                # Australian contracted long-term
+    ng_price_usd_per_gj: float = 6.5                # A$/GJ — Australian contracted long-term (model currency is AUD)
     electricity_price_usd_per_mwh: float = 80.0     # Australian grid average
     fe_ore_price_usd_per_kg: float = 0.20           # Low grade catalyst ore (~$200/t low-grade)
     graphite_price_usd_per_kg: float = 0.30         # $300/t commodity baseline
@@ -257,13 +252,19 @@ class MP_catalyst_Plant:
         # --- Mass flows ---
         h2_production = self.config.h2_production_kg_per_h
 
-        # Stoichiometric (consumed) basis — fixed by CH4 → C + 2H2
-        ch4_consumed    = h2_production * self.config.ch4_per_kg_h2   # 3.978 kg/kg
-        graphite_production = h2_production * self.config.graphite_per_kg_h2  # 2.978 kg/kg
+        # PSA: the reactor must make the gross H2; the slip leaves in the tail gas.
+        h2_gross       = h2_production / self.config.psa_h2_recovery
+        h2_lost_in_psa = h2_gross - h2_production
+
+        # Stoichiometric (consumed) basis — fixed by CH4 → C + 2H2, on GROSS H2.
+        # Computing these from the net product left the PSA slip with no methane
+        # behind it (hydrogen balance +11 % at 90 % recovery).
+        ch4_consumed    = h2_gross * self.config.ch4_per_kg_h2   # 3.978 kg/kg gross H2
+        graphite_production = h2_gross * self.config.graphite_per_kg_h2  # 2.978 kg/kg gross H2
 
         # Fresh feed accounts for purge losses at the physics-derived conversion.
-        # ch4_feed_per_kg_h2 = 3.978 / X_overall  (= 3.978 when X_overall = 1.0)
-        ch4_fresh_feed  = h2_production * (self.config.ch4_per_kg_h2 / X_overall)
+        # ch4_feed_per_kg_h2 = 3.978 / (X_overall · PSA recovery) per kg net H2
+        ch4_fresh_feed  = ch4_consumed / X_overall
         ch4_purged      = ch4_fresh_feed - ch4_consumed  # lost to tail gas / purge
 
         # Single source of truth for operating hours — used by lifecycle AND mass balance dict
@@ -292,16 +293,15 @@ class MP_catalyst_Plant:
         # Hourly Fe makeup (kg_Fe/h) — what shows up in the mass-balance summary
         fe_catalyst_makeup = lc['fe_makeup_kg_yr'] / op_hours
 
-        # PSA
-        h2_gross       = h2_production / self.config.psa_h2_recovery
-        h2_lost_in_psa = h2_gross - h2_production
-
         # Tail gas: purged unreacted CH4 + PSA H2 slip
         tail_gas_total = ch4_purged + h2_lost_in_psa
         tail_gas_heating_value_gj_per_h = (
             ch4_purged     * CH4_HHV_MJ_PER_KG  / 1000 +   # CH4 HHV: 55.5 GJ/t
             h2_lost_in_psa * H2_HHV_MJ_PER_KG / 1000      # H2  HHV: 142 GJ/t
         )
+        # The energy balance burns all of it for reactor heat, so the purged
+        # CH4's carbon leaves as CO2 (the H2 slip burns to water).
+        tail_gas_co2_kg_h = ch4_purged * MW_CO2 / MW_CH4
 
         self.mass_balance = {
             # Inputs (fresh feed basis — what you purchase)
@@ -327,6 +327,7 @@ class MP_catalyst_Plant:
             # Tail gas
             'tail_gas_total_kg_h': tail_gas_total,
             'tail_gas_heating_value_gj_h': tail_gas_heating_value_gj_per_h,
+            'tail_gas_co2_kg_yr': tail_gas_co2_kg_h * op_hours,
 
             # Annual basis
             'operating_hours_per_year': op_hours,
@@ -500,13 +501,15 @@ class MP_catalyst_Plant:
         h2_annual_kg = self.mass_balance['h2_annual_tonnes'] * 1000
 
         # Scope 1: Direct emissions
-        # Steady-state pyrolysis produces no CO₂ (all carbon stays solid).
-        # The only Scope 1 source is the reduction of fresh iron-ore catalyst:
-        # lattice oxygen transfers to H₂ (→ H₂O) or trace carbon (→ CO₂).
-        # At normal operating H₂ fractions (>0.3) this is effectively zero,
-        # but we report it as a tracked line item for completeness.
+        # The converted CH₄'s carbon stays solid; two streams still emit CO₂:
+        #  - tail gas: purged unreacted CH₄ is burned for reactor heat in the
+        #    energy balance, so its carbon must be booked here (0.10 kg CO₂/kg H₂
+        #    for CC-MPR, 0.46 for FBR at default config);
+        #  - fresh catalyst reduction: oxygen transfers to H₂ (→ H₂O) or trace
+        #    carbon (→ CO₂); effectively zero at H₂ fractions > 0.3.
         cat_co2_kg_yr = self.mass_balance.get('catalyst_reduction_co2_kg_yr', 0.0)
-        scope_1_kg_co2_per_kg_h2 = cat_co2_kg_yr / max(h2_annual_kg, 1.0)
+        tail_gas_co2_kg_yr = self.mass_balance.get('tail_gas_co2_kg_yr', 0.0)
+        scope_1_kg_co2_per_kg_h2 = (cat_co2_kg_yr + tail_gas_co2_kg_yr) / max(h2_annual_kg, 1.0)
 
         # Scope 2: Indirect from electricity (grid emissions)
         grid_intensity_kg_co2_per_mwh = self.config.grid_emissions_intensity_kg_co2_per_mwh

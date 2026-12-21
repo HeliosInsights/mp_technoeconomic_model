@@ -72,18 +72,22 @@ class ThermoDatabase:
                 a6=-950.158922, a7=-3.20502331
             )
         },
-        'C': {  # Graphite
+        'C': {  # Graphite, C(gr) reference element — Burcat & Ruscic thermochemical
+                # database 7-coefficient fit. Reproduces NIST-JANAF Cp, H − H298 and S
+                # at 298, 500, 1000 and 2000 K (tests/test_core/test_nasa_thermo.py).
+                # The previous set was wrong in both ranges: H − H298 at 1000 K came
+                # out 34 % low (7.8 vs 11.8 kJ/mol).
             'low': NASACoefficients(
                 name='C_graphite', temp_range=(300, 1000),
-                a1=-0.311926936, a2=0.00782267597, a3=-1.32788646e-05,
-                a4=1.13188666e-08, a5=-3.83528228e-12,
-                a6=-0.122083633, a7=1.51563168
+                a1=-0.310872072, a2=0.00440353686, a3=1.90394118e-06,
+                a4=-6.38546966e-09, a5=2.98964248e-12,
+                a6=-108.650794, a7=1.11382953
             ),
             'high': NASACoefficients(
                 name='C_graphite', temp_range=(1000, 5000),
-                a1=1.45512441, a2=0.00175560831, a3=-6.87206862e-07,
-                a4=1.35573996e-10, a5=-9.67708488e-15,
-                a6=-1045.39386, a7=-7.14324784
+                a1=1.45571829, a2=0.00171702216, a3=-6.97562786e-07,
+                a4=1.35277032e-10, a5=-9.67590652e-15,
+                a6=-695.138814, a7=-8.52583033
             )
         },
         'N2': {

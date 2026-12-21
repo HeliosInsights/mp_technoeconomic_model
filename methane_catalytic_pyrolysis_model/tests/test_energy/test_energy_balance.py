@@ -41,6 +41,10 @@ CONFIGS = [
     ("fbr_reactor",      {"mp_reactor_type": "FBR"}),
     ("large_scale",      {"steel_tpy": 500_000}),
     ("high_h2_excess",   {"dri_h2_excess_fraction": 0.60}),
+    # Default is 'induction' (since 2026-12-21); keep the TES-serves-endotherm
+    # architecture and a lossy induction coil under the same contracts.
+    ("heated_solids",    {"mp_heating_mode": "heated_solids"}),
+    ("induction_lossy",  {"mp_induction_efficiency": 0.60}),
 ]
 
 
@@ -258,7 +262,11 @@ def test_process_heat_is_electrified_by_default():
 
     assert balance["process_heat_electrified"] is True
     load = ef["process_heat_elec_mwh_yr"]
-    assert load == pytest.approx(balance["supplementary_heat_mwh_yr"], rel=1e-6)
+    # Electricity in = heat delivered + induction coil/converter loss (resistive
+    # heating is ~100 %, so the loss is all induction; zero in 'heated_solids').
+    assert load == pytest.approx(
+        balance["supplementary_heat_mwh_yr"] + balance["induction_loss_mwh_yr"], rel=1e-6
+    )
     assert load > 0
 
     # It is inside total electricity demand, alongside the aux loads and — since

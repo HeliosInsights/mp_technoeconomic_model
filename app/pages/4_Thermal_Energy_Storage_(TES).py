@@ -46,7 +46,7 @@ with st.sidebar:
              "TES so residual throughput can be sent through TPV (η≈35%) "
              "to EAF / MP aux / DRI aux loads — at the cost of more graphite "
              "and more CAPEX. At base config the heat sink absorbs everything up "
-             "to ~3× — TPV electricity first appears between 3.0× and 3.5×, and "
+             "to ~3× — TPV electricity first appears at about 3.0×, and "
              "beyond that residual throughput flows to the electricity sink.",
     )
     _ore_type = iron_ore_type_indicator()
@@ -247,8 +247,11 @@ if pinch:
         f"from {pinch.get('total_cold_duty_kw', 0) / 1000:.1f} MW gross to "
         f"{pinch.get('min_heating_kw', 0) / 1000:.1f} MW net.  \n"
         "The MP endothermic duty is **not** a pinch stream — it is required at "
-        "~950 °C, above any available hot stream, so it is served by TES discharge "
-        "or direct electric heating rather than process-to-process recovery."
+        "~950 °C, above any available hot stream, so it is served by "
+        + ("induction heating (Hazer's design; stored heat cannot reach it)"
+           if ef.get('mp_heating_mode') == 'induction'
+           else "TES discharge or direct electric heating")
+        + " rather than process-to-process recovery."
     )
 
 st.divider()
@@ -276,7 +279,11 @@ if td:
 
     st.markdown(
         f"**Sink composition** &nbsp;·&nbsp; "
-        f"Heat: **{heat_sink_mwh:,.0f}** MWhₜₕ/yr (MP endotherm + DRI net heat − recovery) &nbsp;|&nbsp; "
+        f"Heat: **{heat_sink_mwh:,.0f}** MWhₜₕ/yr "
+        + ("(DRI net heat − recovery; the MP endotherm is induction-heated) "
+           if ef.get('mp_heating_mode') == 'induction'
+           else "(MP endotherm + DRI net heat − recovery) ")
+        + "&nbsp;|&nbsp; "
         f"Electricity: **{elec_sink_mwh:,.0f}** MWh/yr "
         f"(EAF {eaf_mwh:,.0f} + MP aux {mp_aux_mwh:,.0f} + DRI aux {dri_aux_mwh:,.0f})"
     )

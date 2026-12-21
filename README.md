@@ -62,12 +62,11 @@ It opens at `http://localhost:8501`.
 from methane_catalytic_pyrolysis_model.integration.system_controller import (
     IntegratedSystemController, IntegratedSystemConfig,
 )
-from methane_catalytic_pyrolysis_model.integration.enhanced_analysis import enhance_result
 
 cfg = IntegratedSystemConfig(steel_tpy=100_000, ore_type='hematite')
-result = enhance_result(IntegratedSystemController(cfg).run(), cfg)
+result = IntegratedSystemController(cfg).run()   # includes the enhanced analysis
 
-print(f"LCOP: ${result['economics']['lcop_green_usd_per_t']:.0f}/t steel")
+print(f"LCOP: ${result['economics']['LCOP_steel_usd_per_t']:.0f}/t steel")
 ```
 
 ### Iron ore feedstock
@@ -83,15 +82,24 @@ of lattice oxygen — so the O:Fe ratio sets hydrogen demand directly.
 
 ## Indicative results
 
-Base case — 100 kt/yr liquid steel, hematite DR pellets, default price deck:
+Base case — 100 kt/yr liquid steel, hematite DR pellets, default price deck.
+The model's currency is **Australian dollars**; some default inputs were sourced in
+USD and have not yet been converted, so treat the figures as indicative in A$.
 
 ```
-LCOP, green steel            ~$754 /t liquid steel
-LCOH, commodity benchmark    ~$1.82 /kg H₂
-LCOH, before carbon credit   ~$3.29 /kg H₂
+LCOP, green steel            ~A$862 /t liquid steel
+LCOH, commodity benchmark    ~A$2.02 /kg H₂
+LCOH, before carbon credit   ~A$3.67 /kg H₂
+CO₂, cradle-to-gate          ~219 kg/t  (vs BF-BOF 2,380, DRI-EAF 1,470 — worldsteel 2025)
 ```
 
-For reference, the model carries BF-BOF at **$536/t** (Australian basis). These
+The pyrolysis reactor is heated by induction by default (Hazer's design), so thermal
+storage serves only the DRI heat duty; `mp_heating_mode='heated_solids'` lets storage
+serve the reaction heat too. The CO₂ figure omits upstream natural gas, so the saving
+against the benchmarks is an upper bound.
+
+For reference, the model carries BF-BOF at **536/t** for Australia — a figure sourced in
+USD and not yet converted to A$, so the gap to it is understated. These
 figures move substantially with scale: process-plant CAPEX follows a 0.65 power
 law, so unit capital cost falls as capacity rises. Treat every number here as
 indicative of the model's current calibration, not as a forecast — and read the

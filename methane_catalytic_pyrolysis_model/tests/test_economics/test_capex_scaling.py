@@ -55,21 +55,37 @@ def test_unit_capex_falls_with_scale():
         assert b < a, f"capex/t not decreasing with scale: {per_t}"
 
 
-def test_modular_technologies_do_not_scale():
-    """Renewables and TES are built from repeated units — no scale discount.
+def test_modular_technologies_scale_only_weakly():
+    """Renewables and TES are repeated units — shared scope only, no six-tenths.
 
-    Renewables are the largest single CAPEX block, so wrongly scaling them would
-    invent a large saving that does not exist.
+    Module and turbine cost per watt is set in the factory, not on site. What
+    compounds with size is shared scope: civils, substation, grid connection, EPC
+    mobilisation. n = 0.90 prices that; anything approaching the 0.65 of process
+    plant would invent volumetric economies these technologies do not have.
+
+    Renewables are the largest single CAPEX block, so this exponent moves LCOP
+    more than any other scaling assumption — it is pinned deliberately.
     """
-    assert CAPEX_SCALE_EXPONENT["renewable"] == 1.0
-    assert CAPEX_SCALE_EXPONENT["tes"] == 1.0
+    assert CAPEX_SCALE_EXPONENT["renewable"] == 0.90
+    assert CAPEX_SCALE_EXPONENT["tes"] == 0.90
+    # Strictly weaker than process plant, strictly stronger than no scaling.
+    assert CAPEX_SCALE_EXPONENT["renewable"] > CAPEX_SCALE_EXPONENT["mp_reactor"]
+    assert CAPEX_SCALE_EXPONENT["renewable"] < 1.0
 
     big = IntegratedSystemController(IntegratedSystemConfig(steel_tpy=1_600_000)).run()
     small = IntegratedSystemController(IntegratedSystemConfig(steel_tpy=100_000)).run()
-    # RE capex per MW installed must be identical at both scales.
-    for r in (big, small):
-        rate = r["economics"]["capex_renewable_usd_m"] / r["energy_flows"]["renewable_mw_needed"]
-        assert rate == pytest.approx(1.5, rel=1e-9)
+    rate = {}
+    for label, r in (("big", big), ("small", small)):
+        rate[label] = (r["economics"]["capex_renewable_usd_m"]
+                       / r["energy_flows"]["renewable_mw_needed"])
+    # At the reference scale the rate is exactly the config knob, by construction.
+    assert rate["small"] == pytest.approx(1.5, rel=1e-9)
+    # At 16x it follows the power law: 1.5 * 16^(0.90-1) = 0.758 * 1.5.
+    assert rate["big"] == pytest.approx(1.5 * 16.0 ** (0.90 - 1.0), rel=1e-6)
+    # ~24% off $/MW over 16x — a balance-of-plant saving, not a step change.
+    # Banded so a future exponent cannot quietly claim far more: 0.85 gives 34%,
+    # and process-plant 0.65 would give 62%.
+    assert 0.70 < rate["big"] / rate["small"] < 0.80
 
 
 def test_scaling_can_be_disabled_exactly():

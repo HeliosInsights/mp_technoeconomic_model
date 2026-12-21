@@ -8,7 +8,7 @@ Key features:
 - Carbon injection for deoxidation and alloying
 - Batch operation with tap-to-tap cycle
 - Energy balance and power requirements
-- Uses graphite from Hazer process as carbon source
+- Uses graphite from the Methane Pyrolysis (Hazer facility) process as carbon source
 """
 
 import numpy as np

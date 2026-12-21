@@ -75,7 +75,11 @@ row1[1].metric("EAF electricity",    f"{ef['eaf_elec_mwh_yr']/1e3:.0f} GWh/yr",
 row1[2].metric("Renewable supply",   f"{ef['renewable_mwh_yr']/1e3:.0f} GWh/yr",
           f"{re_frac*100:.0f}%")
 row1[3].metric("CO₂ intensity",      f"{em['emissions_intensity_kg_co2_per_t_steel']:.0f} kg/t",
-          "vs 1,800 kg/t BF-BOF")   # baseline used for carbon credits in the controller
+          f"{em.get('cradle_to_gate_kg_co2_per_t_steel', 0):.0f} cradle-to-gate vs "
+          f"{em['bfbof_baseline_emissions_tpy'] * 1000 / mf['steel_tpy']:,.0f} BF-BOF",
+          help="Headline is Scope 1+2 (EAF direct + grid). The BF-BOF comparison — "
+               "worldsteel 2025 CO₂ intensity, the baseline used for carbon credits — "
+               "is made on cradle-to-gate (adds ore pelletising).")
 row2 = st.columns(4)
 _cc_label = (f"Carbon credits  (@ ${carbon_cr}/t CO₂)" if inc_cc
              else "Carbon credits  (toggle off)")

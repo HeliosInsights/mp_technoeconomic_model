@@ -6,7 +6,7 @@ load at minimum annualised cost. Replaces the flat-capacity-factor arithmetic in
 `system_controller.py` Step 8, which credits generation with perfect coincidence
 to load and sizes storage exogenously.
 
-See `docs/SCOPE_re_sizing_optimiser.md` for the full formulation and rationale.
+See `docs/scope/SCOPE_re_sizing_optimiser.md` for the full formulation and rationale.
 
 WHY THIS IS NOT A GENERIC RE+BATTERY SIZING TOOL
 ------------------------------------------------
@@ -45,7 +45,7 @@ from scipy.optimize import linprog
 
 # ── Cost placeholders ────────────────────────────────────────────────────────
 # Order-of-magnitude only. Replace with CSIRO GenCost before any published run —
-# see docs/SCOPE_re_sizing_optimiser.md § Data requirements.
+# see docs/scope/SCOPE_re_sizing_optimiser.md § Data requirements.
 DEFAULT_COSTS: Dict[str, float] = {
     "solar_usd_m_per_mw":     1.10,   # utility single-axis tracking
     "wind_usd_m_per_mw":      2.50,   # onshore
