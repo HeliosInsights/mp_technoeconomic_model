@@ -460,7 +460,11 @@ def test_tes_charging_is_inside_total_elec_demand(frac):
     assert ef["total_elec_demand_mwh_yr"] - ef["consumer_elec_demand_mwh_yr"] == (
         pytest.approx(ef["tes_charge_mwh_yr"], rel=1e-9)
     )
-    assert ef["tes_charge_mwh_yr"] > 0
+    # The store must be charged, but not necessarily from the busbar: since the
+    # 2026-12-21 DRI heat fix the store is small enough that surplus EAF off-gas
+    # can charge it entirely (electric charging 0 at 25 % RE).
+    assert ef["tes_charge_total_kw"] > 0
+    assert ef["tes_charge_mwh_yr"] >= 0
 
 
 @pytest.mark.parametrize("frac", [0.0, 0.25, 0.5, 0.8, 1.0])

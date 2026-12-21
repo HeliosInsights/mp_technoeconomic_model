@@ -227,26 +227,33 @@ class CashflowAnalysis:
         return self._irr_calculation(cashflows)
 
     def _irr_calculation(self, cashflows: List[float], guess: float = 0.1) -> float:
-        """Calculate IRR using Newton-Raphson method"""
-        r = guess
-        tol = 1e-6
-        max_iter = 100
+        """IRR by bracketed root search; NaN when no IRR exists.
 
-        for _ in range(max_iter):
-            npv = sum(cf / (1 + r)**t for t, cf in enumerate(cashflows))
-            dnpv = sum(-t * cf / (1 + r)**(t + 1) for t, cf in enumerate(cashflows))
+        Replaced an unbracketed Newton-Raphson (2026-12-21) that diverged on
+        weak projects and returned whatever iterate it reached — e.g. 9e13 %
+        for a project whose operating cash flow barely covers OPEX. Here NPV(r)
+        is scanned on (-0.99, 10] for a sign change and the root refined with
+        Brent's method, so a genuinely negative IRR is returned as such.
+        `guess` is kept for call-site compatibility and is unused.
+        """
+        from scipy.optimize import brentq
 
-            if abs(dnpv) < 1e-10:
-                break
+        cfs = [float(c) for c in cashflows]
+        if not (any(c > 0 for c in cfs) and any(c < 0 for c in cfs)):
+            return float('nan')     # no sign change: no IRR
 
-            r_new = r - npv / dnpv
+        def npv(r: float) -> float:
+            return sum(cf / (1.0 + r) ** t for t, cf in enumerate(cfs))
 
-            if abs(r_new - r) < tol:
-                return r_new
-
-            r = r_new
-
-        return r
+        grid = np.concatenate([np.linspace(-0.99, 0.0, 100, endpoint=False),
+                               np.linspace(0.0, 10.0, 400)])
+        values = [npv(r) for r in grid]
+        for (a, fa), (b, fb) in zip(zip(grid, values), zip(grid[1:], values[1:])):
+            if fa == 0.0:
+                return float(a)
+            if fa * fb < 0:
+                return float(brentq(npv, a, b, xtol=1e-10))
+        return float('nan')
 
     def get_payback_period(self, discounted: bool = False) -> float:
         """Get payback period"""

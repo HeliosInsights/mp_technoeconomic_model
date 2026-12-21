@@ -83,25 +83,32 @@ of lattice oxygen — so the O:Fe ratio sets hydrogen demand directly.
 ## Indicative results
 
 Base case — 100 kt/yr liquid steel, hematite DR pellets, default price deck.
-The model's currency is **Australian dollars**; some default inputs were sourced in
-USD and have not yet been converted, so treat the figures as indicative in A$.
+The model's currency is **Australian dollars**. Commercial inputs were sourced on
+2026-12-21 (gas A$11.5/GJ east-coast contract, A$7.4 in WA; graphite A$380/t for a
+capped recarburiser offtake and A$140/t bulk; DR pellets A$200/t; GenCost 2026-27
+renewables and O&M; USD inputs converted at 0.70; 8 % real pre-tax over 25 years; NLR 2026
+labour and scale exponents). Steel sells at A$745/t (billet import parity) plus an A$206/t
+green premium at the European spot level; no Australian premium has been observed.
+Safeguard Mechanism credits are modelled but off by default. Dashboard page 5 compares
+MP-DRI-EAF like-for-like with gas DRI, electrolytic H₂ and BF-BOF.
 
 ```
-LCOP, green steel            ~A$862 /t liquid steel
-LCOH, commodity benchmark    ~A$2.02 /kg H₂
-LCOH, before carbon credit   ~A$3.67 /kg H₂
-CO₂, cradle-to-gate          ~219 kg/t  (vs BF-BOF 2,380, DRI-EAF 1,470 — worldsteel 2025)
+LCOP, green steel            ~A$1,214 /t liquid steel   (~A$895 at 1.2 Mt)
+LCOH, before carbon credit   ~A$5.73 /kg H₂             (~A$4.56 at 1.2 Mt)
+NPV / IRR at 1.2 Mt          ~+A$0.56bn / 10 %  with the green premium; ~−A$1.8bn / 0 % without
+CO₂e, cradle-to-gate         ~367 kg/t incl. upstream gas  (vs BF-BOF 2,380, DRI-EAF 1,470 — worldsteel 2025)
 ```
 
 The pyrolysis reactor is heated by induction by default (Hazer's design), so thermal
 storage serves only the DRI heat duty; `mp_heating_mode='heated_solids'` lets storage
-serve the reaction heat too. The CO₂ figure omits upstream natural gas, so the saving
-against the benchmarks is an upper bound.
+serve the reaction heat too. The CO₂e figure includes upstream natural gas at the NGA 2026
+Scope 3 factor, matching the worldsteel benchmark boundary.
 
-For reference, the model carries BF-BOF at **536/t** for Australia — a figure sourced in
-USD and not yet converted to A$, so the gap to it is understated. These
-figures move substantially with scale: process-plant CAPEX follows a 0.65 power
-law, so unit capital cost falls as capacity rises. Treat every number here as
+For reference, the model carries BF-BOF at **A$766/t** for Australia (GEI US$536
+converted). These
+figures move substantially with scale: EAF capital scales at 0.46, the DRI shaft at
+0.89 and pyrolysis at 0.65 within a 50 kt/yr H₂ train, and labour per tonne falls with
+plant size. Treat every number here as
 indicative of the model's current calibration, not as a forecast — and read the
 disclaimer above before quoting any of them.
 

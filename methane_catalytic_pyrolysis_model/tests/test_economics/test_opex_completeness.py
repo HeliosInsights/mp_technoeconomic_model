@@ -15,7 +15,7 @@ import pytest
 from methane_catalytic_pyrolysis_model.constants.economic import (
     DRI_OPEX_USD_PER_TLS,
     EAF_OPEX_USD_PER_TLS,
-    LABOUR_USD_PER_TLS,
+    LABOUR_AUD_PER_T_AT_ANCHOR,
     USD_PER_AUD,
 )
 from methane_catalytic_pyrolysis_model.integration.system_controller import (
@@ -39,7 +39,8 @@ def test_eaf_draws_its_full_carbon_demand_from_own_graphite(steel_tpy):
     r = _run(steel_tpy=steel_tpy)
     ga, mf = r['graphite_allocation'], r['mass_flows']
     assert ga['eaf_carbon_tpy'] == pytest.approx(mf['eaf_carbon_tpy'], rel=1e-12)
-    parts = ga['eaf_carbon_tpy'] + ga['tes_tpy'] + ga['battery_tpy'] + ga['commodity_tpy']
+    parts = (ga['eaf_carbon_tpy'] + ga['tes_tpy'] + ga['battery_tpy']
+             + ga['recarburiser_tpy'] + ga['commodity_tpy'])
     assert parts == pytest.approx(ga['total_tpy'], rel=1e-12)
 
 
@@ -63,8 +64,19 @@ def test_steel_consumables_and_labour_follow_the_published_rates():
     t = cfg.steel_tpy
     assert ec['steel_consumables_usd_m_yr'] * 1e6 / t == pytest.approx(
         (DRI_OPEX_USD_PER_TLS + EAF_OPEX_USD_PER_TLS) / USD_PER_AUD, rel=1e-12)
-    assert ec['labour_usd_m_yr'] * 1e6 / t == pytest.approx(
-        LABOUR_USD_PER_TLS / USD_PER_AUD, rel=1e-12)
+    # Labour is scale-dependent since 2026-12-21 (NLR 2026) — see below.
+
+
+@pytest.mark.parametrize("tpy, expected", [
+    (1_200_000, 63.0 / 0.70),                                # NLR anchor, A$90/t
+    (1_790_000, 63.0 / 0.70 * (1.79 / 1.2) ** -0.75),        # ≈ NLR US$46 → A$66
+    (500_000, 63.0 / 0.70 * (0.5 / 1.2) ** -0.75),           # guard scale
+    (100_000, 63.0 / 0.70 * (0.5 / 1.2) ** -0.75),           # held flat below it
+])
+def test_labour_follows_the_nlr_scale_function(tpy, expected):
+    ec = IntegratedSystemController(IntegratedSystemConfig(steel_tpy=tpy)).run()['economics']
+    assert ec['labour_usd_m_yr'] * 1e6 / tpy == pytest.approx(expected, rel=1e-9)
+    assert LABOUR_AUD_PER_T_AT_ANCHOR == pytest.approx(90.0)
 
 
 def test_eaf_fraction_is_no_longer_a_config_knob():

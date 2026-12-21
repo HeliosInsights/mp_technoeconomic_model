@@ -12,6 +12,7 @@ from app.utils.theme import inject_theme
 from app.utils.model_runner import run_model, chart_layout
 from app.utils.sidebar import (reactor_type_indicator, steel_scale_slider,
                                iron_ore_type_indicator)
+from app.utils.defaults import DEFAULTS as _D
 from methane_catalytic_pyrolysis_model.constants.economic import (
     PRICE_BFBOF_STEEL_USD_PER_TONNE,
 )
@@ -27,14 +28,14 @@ with st.sidebar:
     steel_tpy  = steel_scale_slider()
     elec_price = st.slider("Electricity price ($/MWh)", 30, 150, 80, 5)
     re_frac    = st.slider("Renewable fraction (%)", 0, 100, 80, 10) / 100
-    re_capex   = st.slider("Renewable CAPEX ($/W)", 0.8, 2.5, 1.5, 0.1,
+    re_capex   = st.slider("Renewable CAPEX ($/W)", 0.8, 3.0, float(_D.capex_renewable_usd_m_per_mw), 0.1,
                            help="Installed cost of behind-the-meter solar + wind. "
                                 "Lower CAPEX → lower levelised electricity cost → lower LCOP.")
     st.divider()
     inc_cc     = st.toggle("Include carbon credits", value=False,
-                           help="Carbon credits scale with renewable fraction — "
-                                "0% renewable earns no credits; 100% renewable earns the full amount.")
-    carbon_cr  = st.slider("Carbon credit price ($/t CO₂)", 0, 200, 30, 5,
+                           help="Safeguard Mechanism credits (SMCs): Scope 1 below the default steel baseline (primary iron 2.08 + ferrous feed 0.098 t CO₂e/t), declining to zero by 2050, levelised over the project life. Off = no policy revenue.")
+    carbon_cr  = st.slider("Safeguard credit price (A$/t CO₂e)", 0, 200,
+                           int(_D.carbon_credit_usd_per_t), 1,
                            disabled=not inc_cc)
     _ore_type = iron_ore_type_indicator()
     _rtype = reactor_type_indicator()
@@ -242,7 +243,7 @@ for (label, frac), col in zip(re_scenarios.items(), colours_s):
 
 fig_sens.add_hline(
     y=PRICE_BFBOF_STEEL_USD_PER_TONNE, line_dash="dash", line_color="#555555",
-    annotation_text=f"BF-BOF ${PRICE_BFBOF_STEEL_USD_PER_TONNE}/t (Australia)",
+    annotation_text=f"BF-BOF A${PRICE_BFBOF_STEEL_USD_PER_TONNE:,.0f}/t (Australia, GEI US$536 converted)",
     annotation_position="bottom right")
 fig_sens.add_vline(x=elec_price, line_dash="dot", line_color="#AAA",
                    annotation_text=f"${elec_price}/MWh selected",

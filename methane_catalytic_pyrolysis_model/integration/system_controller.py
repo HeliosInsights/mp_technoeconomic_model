@@ -38,6 +38,9 @@ from methane_catalytic_pyrolysis_model.plant.mp_catalyst_plant import MP_catalys
 from methane_catalytic_pyrolysis_model.constants.process import *
 from methane_catalytic_pyrolysis_model.constants.physical import *
 from methane_catalytic_pyrolysis_model.constants.economic import *
+from methane_catalytic_pyrolysis_model.economics.safeguard import (
+    SMC_PRICE_AUD_PER_T, smc_schedule, levelised_smc_revenue,
+)
 from methane_catalytic_pyrolysis_model.integration.enhanced_analysis import (
     enhance_result,
     build_process_pinch,
@@ -46,9 +49,11 @@ from methane_catalytic_pyrolysis_model.integration.enhanced_analysis import (
     MP_HEATING_MODES,
 )
 
-# Fixed O&M as a fraction of total CAPEX per year. Exported in result['config']
-# so dashboards label it from the model rather than hard-coding a number — page 6
-# claimed "4% CAPEX" against this 2% until 2026-07-29.
+# Fixed O&M as a fraction of all-in CAPEX per year for the steel units (DRI,
+# EAF) and TES. Until 2026-12-21 this single 2 % applied to every unit; the
+# pyrolysis plant and renewables now have their own rates (config fields
+# `fixed_om_fraction_mp`, `renewable_fixed_om_aud_per_kw_yr`). The blended
+# effective fraction is exported in result['config']['fixed_om_fraction'].
 FIXED_OM_FRACTION = 0.02
 
 
@@ -129,21 +134,31 @@ class IntegratedSystemConfig:
     iron_ore_usd_per_t: float = PRICE_IRON_ORE_USD_PER_TONNE   # DR-pellet price
 
     # Methane Pyrolysis feedstock
-    ng_price_usd_per_gj: float = 6.5   # A$/GJ (model currency is AUD) — subsidised Whyalla
-                                       # contract estimate; literature_sources.yaml → santos_whyalla_gas_contract
+    # A$/GJ, large-industrial long-term contract, east coast / SA base. WA is
+    # NG_PRICE_WA_AUD_PER_GJ; the old subsidised 6.5 is a scenario. See
+    # constants/economic.py and literature_sources.yaml → natural_gas_contract_price.
+    ng_price_usd_per_gj: float = NG_PRICE_SA_AUD_PER_GJ
 
     # Graphite allocation (fractions of total graphite, must sum <= 1.0).
     # The EAF is not a fraction: it takes exactly its carbon demand (25 kg/t
     # steel) from the plant's own graphite before anything is sold. Until
     # 2026-10-21 it got a fixed 2 % (358 t/yr against a 2,500 t/yr demand), and
     # the other 2,142 t was neither bought nor removed from graphite sales.
-    graphite_tes_fraction: float = 0.10    # Into TES medium
-    graphite_battery_fraction: float = 0.05  # Battery-grade anode
-    # remainder = concrete/commodity
+    # Base case since 2026-12-21: no TES-grade or battery-grade sales. Neither
+    # has a priced offtake; battery grade also needs purification (Hazer's
+    # electrochemical route, WO 2023/097376) that is not costed. Both stay
+    # available as upside scenarios.
+    graphite_tes_fraction: float = 0.0     # Sold as TES medium (was 0.10)
+    graphite_battery_fraction: float = 0.0  # Battery-grade anode (was 0.05)
+    # External recarburiser offtake at the EAF price, capped (t/yr). Taken after
+    # the own EAF and before TES/battery/commodity.
+    graphite_recarburiser_offtake_tpy: float = GRAPHITE_RECARBURISER_OFFTAKE_TPY
+    # remainder = bulk commodity
 
     # Graphite prices by market
     graphite_price_tes_usd_per_t: float = GRAPHITE_VALUE_TES_USD_PER_TONNE      # TES-grade
-    graphite_price_eaf_usd_per_t: float = GRAPHITE_VALUE_EAF_USD_PER_TONNE      # EAF carbon injection
+    graphite_price_eaf_usd_per_t: float = GRAPHITE_VALUE_EAF_USD_PER_TONNE      # own-EAF transfer price (nets to zero)
+    graphite_price_recarburiser_usd_per_t: float = GRAPHITE_VALUE_EAF_USD_PER_TONNE  # external recarburiser offtake
     graphite_price_battery_usd_per_t: float = GRAPHITE_VALUE_BATTERY_USD_PER_TONNE # Battery anode
     graphite_price_commodity_usd_per_t: float = GRAPHITE_VALUE_MARKET_USD_PER_TONNE  # Concrete/commodity
 
@@ -153,13 +168,30 @@ class IntegratedSystemConfig:
     renewable_fraction: float = 0.80        # 0.5, 0.8, 1.0
 
     # Products
-    steel_price_usd_per_t: float = 700.0
+    # Commodity selling price, A$/t billet: import parity (was an unsourced
+    # 700 until 2026-12-21). See constants/economic.py.
+    steel_price_usd_per_t: float = STEEL_PRICE_BILLET_AUD_PER_T
+    # Green premium on top, A$/t. Default = European spot premium €125 ×
+    # 1.65 ≈ A$206 (user decision 2026-12-21). No Australian buyer has been
+    # observed paying one, so run 0 as the commodity case. Revenue only —
+    # LCOP is unaffected.
+    green_premium_aud_per_t: float = GREEN_PREMIUM_AUD_PER_T
     h2_export_price_usd_per_kg: float = 3.5   # Surplus H2 not used in DRI
-    carbon_credit_usd_per_t: float = 30.0
+    # Carbon credits = Safeguard Mechanism credits (SMCs), since 2026-12-21 —
+    # see economics/safeguard.py. Price A$/t CO2-e: SMC market ~A$38 (2026);
+    # run 30-88 (88 = cost containment price). Was A$30 on CO2 avoided vs
+    # BF-BOF × renewable fraction.
+    carbon_credit_usd_per_t: float = SMC_PRICE_AUD_PER_T
 
-    # Carbon credits — off by default (matches Hazer corporate presentation baseline;
-    # no government subsidy / voluntary-market credit assumed in base case)
+    # Off by default (user decision 2026-12-21): base LCOP excludes policy
+    # revenue; switch on for the Safeguard case.
     include_carbon_credit: bool = False
+    # First full operating financial year (year ending 30 June). Baselines
+    # decline to zero by FY2049-50, so a later start earns less.
+    safeguard_first_fy_end: int = 2031
+    # Multiplier on the legislated decline rates; < 1 models a trade-exposed
+    # (TEBA) determination.
+    safeguard_decline_scale: float = 1.0
 
     # Finance
     discount_rate: float = DISCOUNT_RATE
@@ -171,12 +203,32 @@ class IntegratedSystemConfig:
     # was costed at all.
     dri_opex_aud_per_t_steel: float = DRI_OPEX_USD_PER_TLS / USD_PER_AUD
     eaf_opex_aud_per_t_steel: float = EAF_OPEX_USD_PER_TLS / USD_PER_AUD
-    labour_aud_per_t_steel: float = LABOUR_USD_PER_TLS / USD_PER_AUD
+    # Steel-plant labour, A$/t at the anchor scale, scaled with plant size at
+    # `labour_scale_exponent` (NLR 2026; constants/economic.py). Was a flat
+    # Bhaskar US$20 → A$29/t until 2026-12-21. Set exponent 1.0 for flat.
+    labour_aud_per_t_steel: float = LABOUR_AUD_PER_T_AT_ANCHOR
+    labour_anchor_steel_tpy: float = LABOUR_ANCHOR_STEEL_TPY
+    labour_scale_exponent: float = LABOUR_SCALE_EXPONENT
+    labour_min_scale_tpy: float = LABOUR_MIN_SCALE_TPY
 
     # CAPEX (A$ M)
-    capex_mp_reactor_usd_m_per_kt_h2: float = 8.5   # $8.5M per kt/yr H2 capacity (NOAK)
-    capex_dri_usd_m_per_kt_dri: float = 0.8    # $0.8M/kt — literature H2-DRI + 4× small-scale penalty
-    capex_eaf_usd_m_per_kt_steel: float = 0.6  # $0.6M/kt — literature greenfield EAF + 4× small-scale penalty
+    # Currency restored/converted 2026-12-21 (COMMERCIAL_COST_EVIDENCE.md):
+    # Pyrolysis: the source was A$220–350M for a 30–50 ktpa plant, converted to
+    #   USD at 0.66 and then entered as AUD. Undo that conversion: 8.5 / 0.66.
+    #   Source is AI-generated (gemini_whyalla_capex_assessment_2026.pdf) and
+    #   unverified — no Hazer/KBR capital figure has been published.
+    capex_mp_reactor_usd_m_per_kt_h2: float = 8.5 / 0.66        # ≈ A$12.9M per kt/yr H2 (NOAK)
+    # DRI and EAF: USD literature rates (incl. 4× small-scale penalty), converted,
+    # then re-anchored (2026-12-21) from n = 0.65 to the NLR unit exponents so
+    # the 1.2 Mt cost is unchanged — see constants/economic.py → reanchor_rate.
+    #   DRI: US$0.8M/kt → A$1.14M at n 0.65 → A$0.63M/kt DRI at 100 kt, n 0.89
+    #        (A$479/t·yr DRI at 1.2 Mt; NLR US$144-189, Midrex ≥US$400 facility)
+    #   EAF: US$0.6M/kt → A$0.86M at n 0.65 → A$1.37M/kt at 100 kt, n 0.46
+    #        (NLR US$962/t·yr at 100 kt = A$1.37M; A$359/t·yr at 1.2 Mt)
+    capex_dri_usd_m_per_kt_dri: float = reanchor_rate(
+        0.8 / USD_PER_AUD, 0.65, CAPEX_SCALE_EXPONENT["dri"])
+    capex_eaf_usd_m_per_kt_steel: float = reanchor_rate(
+        0.6 / USD_PER_AUD, 0.65, CAPEX_SCALE_EXPONENT["eaf"])
 
     # ── Process tuning knobs (literature-anchored, exposed for sensitivity) ────
     #
@@ -192,10 +244,27 @@ class IntegratedSystemConfig:
     # / Rosner 2024 literature treatment of EAF C → CO2).
     eaf_carbon_oxidation_fraction: float = 0.50
     #
+    # EAF electricity for COLD DRI charge, kWh/t liquid steel. 550 since
+    # 2026-12-21 (was 450): NLR 2026 550, Rosner 2024 550, BNEF 530, Bhaskar
+    # ~600, RMI 780. 450 is a hot-charge figure, and the model subtracted its
+    # own hot-charge credit from it again.
+    eaf_elec_kwh_per_t_cold: float = 550.0
+    # Hot-charge DRI to the EAF (Whyalla AIP plan: EAF with hot-DRI feed). On:
+    # the EAF saves 60 % of the DRI sensible heat (~66 kWh/t) and the DRI cooler
+    # recovers none. Off: no EAF credit; the DRI cooler recovers 50 %.
+    dri_hot_charge: bool = True
+    #
     # Upstream Scope-3 emissions for ore pelletisation.
     # Bhaskar 2021 (EU-28 baseline): ~120 kg CO2/t steel for conventional pelletising.
     # 0 = HYBRIT-style fossil-free pellet (assumes upstream decarbonised separately).
     pellet_upstream_co2_kg_per_t_steel: float = 120.0
+    #
+    # Upstream (Scope 3) emissions of the natural gas fed to the pyrolysis
+    # plant, kg CO2-e/GJ. NGA Factors 2026 Table 6: SA non-metro 10.6
+    # (Whyalla); WA metro 4.1 (Kwinana). Added to cradle-to-gate on 2026-12-21
+    # so the model matches the worldsteel benchmark boundary (which counts
+    # upstream emissions of purchased fuels).
+    ng_upstream_kg_co2e_per_gj: float = NG_SCOPE3_SA_NONMETRO_KG_CO2E_PER_GJ
     #
     # BF-BOF comparison baseline, kg CO2/t steel. worldsteel 2025 BF-BOF CO2
     # intensity (Scope 1+2 + some Scope 3) — compared against this system's
@@ -224,6 +293,33 @@ class IntegratedSystemConfig:
     # DRI and EAF are mature technologies — no FOAK premium applied.
     # 1.0 = NOAK (default), 1.3 = late-FOAK, 1.5 = FOAK (DOE H2A / IEA), 1.8 = aggressive FOAK.
     foak_capex_multiplier_hazer: float = 1.0
+    # Pyrolysis scaling: n = 0.65 up to one train, then this exponent across
+    # trains (constants/economic.py → MP_TRAIN_H2_TPY).
+    mp_train_h2_tpy: float = MP_TRAIN_H2_TPY
+    mp_multi_train_exponent: float = MP_MULTI_TRAIN_EXPONENT
+
+    # Hazer licence fee, A$M per kt/yr of H2 capacity, paid up-front as an
+    # owner's cost (inside the contingency/owner's uplift base). Default 0 —
+    # scenario only (user decision 2026-12-21). The only figure is a CEO remark,
+    # A$50-100M per 30-50 kt/yr licence [company aspiration], i.e. 1.0-3.3;
+    # midpoint A$75M / 40 kt = 1.875. Not subject to FOAK or scale factors.
+    licence_fee_aud_m_per_kt_h2: float = 0.0
+
+    # Fixed O&M by unit (2026-12-21; was one 2 % of total CAPEX on everything).
+    # Fractions apply to each unit's all-in CAPEX (direct × contingency/owner's
+    # uplift), as the old single fraction did.
+    #   Pyrolysis 3 %: UVic 2023 ≈3.2-3.6 %; Vogl 2018 3 % incl. refractories.
+    #     Pyrolysis-plant labour has no separate line, so it sits inside this.
+    #   DRI + EAF 2 %: Bhaskar/NLR 1.5 % + materials. Consumables and labour
+    #     are separate OPEX lines, so the lower rate avoids double counting.
+    #   TES 2 %: no evidence; unchanged.
+    #   Renewables: CSIRO GenCost 2026-27 draft Apx Table B.9, fixed O&M
+    #     solar A$12/kW/yr, onshore wind A$29/kW/yr → 66/34 blend A$17.8/kW/yr
+    #     (≈0.8 % of CAPEX, was 2 %).
+    fixed_om_fraction_mp: float = 0.03
+    fixed_om_fraction_steel: float = FIXED_OM_FRACTION
+    fixed_om_fraction_tes: float = FIXED_OM_FRACTION
+    renewable_fixed_om_aud_per_kw_yr: float = 0.66 * 12.0 + 0.34 * 29.0
 
     # How heat enters the MP reactor — see enhanced_analysis.MP_HEATING_MODES.
     #   'induction'     (default): Hazer's design, WO 2024/119237. The endotherm
@@ -248,7 +344,12 @@ class IntegratedSystemConfig:
     # Example: setting 2.0 doubles capex_tes but enables ~half the throughput
     # to flow as electricity at TPV η ≈ 35%.
     tes_oversize_factor: float = 1.0
-    capex_renewable_usd_m_per_mw: float = 1.5   # Solar+wind blended
+    # A$M per MW, solar+wind blend reaching ~30 % CF (66 % solar / 34 % wind by
+    # capacity), 2026 build. CSIRO GenCost 2026-27 consultation draft (Nov 2026),
+    # Apx Table B.1, Current policies: large-scale solar A$1,641/kW, wind
+    # A$3,365/kW (2026) → blend A$2.24M/MW; 2030: A$1,533 / A$2,891 → A$2.00M/MW.
+    # GenCost 2025-26 gave 2.18. Was 1.5 until 2026-12-21.
+    capex_renewable_usd_m_per_mw: float = 2.24
     renewable_cf: float = 0.30                  # Blended capacity factor (solar+wind mix, region-specific)
     # ── Capital basis and indirects ───────────────────────────────────────────
     #
@@ -318,7 +419,7 @@ class IntegratedSystemController:
         # ---------------------------------------------------------------
         eaf_config = EAFConfiguration(
             temperature_C=1650,
-            energy_consumption_kwh_per_tonne=450,
+            energy_consumption_kwh_per_tonne=cfg.eaf_elec_kwh_per_t_cold,
             carbon_injection_kg_per_tonne=25,
             carbon_oxidation_fraction=cfg.eaf_carbon_oxidation_fraction,
         )
@@ -349,6 +450,7 @@ class IntegratedSystemController:
             ore_grade=cfg.ore_grade_fe,
             ore_type=cfg.ore_type,
             lambda_h2=1.0 + cfg.dri_h2_excess_fraction,
+            hot_charge_to_eaf=cfg.dri_hot_charge,
         )
         dri = DRIReactor(dri_config)
         dri_result = dri.run(dri_tpy, cfg.operating_hours)
@@ -378,7 +480,7 @@ class IntegratedSystemController:
         _cp_iron_j_kg_k    = 450.0
         _dri_exit_t_c      = 900.0
         _ambient_t_c       = 25.0
-        _hot_charge_capture = 0.60          # fraction of sensible heat usefully transferred
+        _hot_charge_capture = 0.60 if cfg.dri_hot_charge else 0.0
         _hot_dri_credit_kwh_per_t = (
             _cp_iron_j_kg_k * (_dri_exit_t_c - _ambient_t_c)   # J/kg
             / 3_600_000                                          # → kWh/kg
@@ -388,7 +490,7 @@ class IntegratedSystemController:
 
         eaf_energy_net_kwh_per_t = max(
             350.0,   # floor: minimum EAF energy even with hot DRI
-            450.0 - _hot_dri_credit_kwh_per_t,
+            cfg.eaf_elec_kwh_per_t_cold - _hot_dri_credit_kwh_per_t,
         )
         eaf_elec_kw = (
             (cfg.steel_tpy / cfg.operating_hours)   # t/h
@@ -473,15 +575,28 @@ class IntegratedSystemController:
         alloc_eaf_carbon = min(eaf_carbon_needed_tpy, total_graphite_tpy)
         alloc_tes = total_graphite_tpy * cfg.graphite_tes_fraction
         alloc_battery = total_graphite_tpy * cfg.graphite_battery_fraction
-        alloc_commodity = max(0.0, total_graphite_tpy - alloc_eaf_carbon - alloc_tes - alloc_battery)
+        # Capped external recarburiser sales, at the EAF price, from what the
+        # own EAF leaves after the fractional markets are served.
+        alloc_recarburiser = min(
+            max(cfg.graphite_recarburiser_offtake_tpy, 0.0),
+            max(0.0, total_graphite_tpy - alloc_eaf_carbon - alloc_tes - alloc_battery),
+        )
+        alloc_commodity = max(
+            0.0,
+            total_graphite_tpy - alloc_eaf_carbon - alloc_tes - alloc_battery - alloc_recarburiser,
+        )
 
         graphite_revenue_tes = alloc_tes * cfg.graphite_price_tes_usd_per_t
         graphite_revenue_eaf = alloc_eaf_carbon * cfg.graphite_price_eaf_usd_per_t
+        # Own price, separate from the EAF transfer price, so the transfer price
+        # still nets to zero (test_own_supplied_eaf_carbon_nets_to_zero).
+        graphite_revenue_recarburiser = alloc_recarburiser * cfg.graphite_price_recarburiser_usd_per_t
         graphite_revenue_battery = alloc_battery * cfg.graphite_price_battery_usd_per_t
         graphite_revenue_commodity = alloc_commodity * cfg.graphite_price_commodity_usd_per_t
         total_graphite_revenue_usd = (
             graphite_revenue_tes
             + graphite_revenue_eaf
+            + graphite_revenue_recarburiser
             + graphite_revenue_battery
             + graphite_revenue_commodity
         )
@@ -720,12 +835,31 @@ class IntegratedSystemController:
                 return 1.0
             return capex_scale_factor(cfg.steel_tpy, CAPEX_SCALE_EXPONENT[component])
 
+        # Licence fee: A$M per kt/yr H2, no FOAK or scale factor. Folded into
+        # the pyrolysis CAPEX line so LCOH and the route comparison carry it;
+        # exported separately as capex_licence_usd_m.
+        capex_licence_usd_m = cfg.licence_fee_aud_m_per_kt_h2 * (h2_for_dri_tpy / 1000)
+        def _sf_mp() -> float:
+            # 0.65 within one train; multi-train exponent beyond it.
+            if not cfg.apply_capex_scaling:
+                return 1.0
+            n = CAPEX_SCALE_EXPONENT["mp_reactor"]
+            h2_per_t = h2_for_dri_tpy / cfg.steel_tpy if cfg.steel_tpy > 0 else 0.0
+            if h2_per_t <= 0 or cfg.mp_train_h2_tpy <= 0:
+                return _sf("mp_reactor")
+            train_steel_tpy = cfg.mp_train_h2_tpy / h2_per_t
+            if cfg.steel_tpy <= train_steel_tpy:
+                return capex_scale_factor(cfg.steel_tpy, n)
+            return (capex_scale_factor(train_steel_tpy, n)
+                    * capex_scale_factor(cfg.steel_tpy, cfg.mp_multi_train_exponent,
+                                         reference_tpy=train_steel_tpy))
+
         capex_mp_reactor_usd_m = (
             cfg.capex_mp_reactor_usd_m_per_kt_h2
             * (h2_for_dri_tpy / 1000)
             * cfg.foak_capex_multiplier_hazer
-            * _sf("mp_reactor")
-        )
+            * _sf_mp()
+        ) + capex_licence_usd_m
         capex_dri_usd_m = cfg.capex_dri_usd_m_per_kt_dri * (dri_tpy / 1000) * _sf("dri")
         capex_eaf_usd_m = cfg.capex_eaf_usd_m_per_kt_steel * (cfg.steel_tpy / 1000) * _sf("eaf")
         capex_tes_usd_m = tes_capex_usd / 1e6 * _sf("tes")
@@ -783,8 +917,19 @@ class IntegratedSystemController:
         # Electricity cost
         elec_cost_usd_yr = grid_mwh_yr * cfg.electricity_price_usd_per_mwh
 
-        # Fixed O&M — single source of truth, also exported in result['config']
-        fixed_om_usd_yr = total_capex_usd_m * 1e6 * FIXED_OM_FRACTION
+        # Fixed O&M by unit (A$/yr). Fractions apply to all-in unit CAPEX
+        # (direct × indirect uplift); renewables are per kW of nameplate.
+        _om_uplift = total_capex_usd_m / capex_direct_usd_m if capex_direct_usd_m > 0 else 1.0
+        fixed_om_by_unit_usd_yr = {
+            # No O&M on the licence fee.
+            'mp_reactor': (capex_mp_reactor_usd_m - capex_licence_usd_m)
+                          * _om_uplift * 1e6 * cfg.fixed_om_fraction_mp,
+            'dri': capex_dri_usd_m * _om_uplift * 1e6 * cfg.fixed_om_fraction_steel,
+            'eaf': capex_eaf_usd_m * _om_uplift * 1e6 * cfg.fixed_om_fraction_steel,
+            'tes': capex_tes_usd_m * _om_uplift * 1e6 * cfg.fixed_om_fraction_tes,
+            'renewable': renewable_mw_needed * 1000 * cfg.renewable_fixed_om_aud_per_kw_yr,
+        }
+        fixed_om_usd_yr = sum(fixed_om_by_unit_usd_yr.values())
 
         # EAF injection carbon at the EAF transfer price. The graphite it comes
         # from is credited at the same price in Step 4, so own-supplied carbon
@@ -796,7 +941,13 @@ class IntegratedSystemController:
         steel_consumables_usd_yr = (
             cfg.dri_opex_aud_per_t_steel + cfg.eaf_opex_aud_per_t_steel
         ) * cfg.steel_tpy
-        labour_usd_yr = cfg.labour_aud_per_t_steel * cfg.steel_tpy
+        # Per-tonne labour at this scale: anchor × (S/anchor)^(n−1), with S held
+        # at labour_min_scale_tpy below that size (extrapolation guard).
+        _lab_scale = max(cfg.steel_tpy, cfg.labour_min_scale_tpy)
+        labour_aud_per_t = cfg.labour_aud_per_t_steel * capex_scale_factor(
+            _lab_scale, cfg.labour_scale_exponent,
+            reference_tpy=cfg.labour_anchor_steel_tpy)
+        labour_usd_yr = labour_aud_per_t * cfg.steel_tpy
 
         total_opex_usd_yr = (
             ng_cost_usd_yr
@@ -815,30 +966,50 @@ class IntegratedSystemController:
         # ---------------------------------------------------------------
         # Step 10: Revenues
         # ---------------------------------------------------------------
-        steel_revenue_usd_yr = cfg.steel_tpy * cfg.steel_price_usd_per_t
+        steel_premium_revenue_usd_yr = cfg.steel_tpy * cfg.green_premium_aud_per_t
+        steel_revenue_usd_yr = (
+            cfg.steel_tpy * cfg.steel_price_usd_per_t + steel_premium_revenue_usd_yr
+        )
         graphite_revenue_usd_yr = total_graphite_revenue_usd
 
-        # Carbon credits: reduction vs the BF-BOF baseline, on matched boundaries.
-        # BF-BOF: worldsteel 2025 CO2 intensity (Scope 1+2 + some Scope 3,
-        # `cfg.bfbof_co2_kg_per_t_steel`). This system: cradle-to-gate = EAF
-        # Scope 1 + grid Scope 2 + ore pelletising upstream. Until 2026-12-21 this
-        # was a flat 1.8 t/t against Scope 1+2 only. Upstream natural gas is
-        # still not booked here, so the reduction remains an upper bound.
+        # CO2 avoided vs BF-BOF on matched boundaries (display and abatement
+        # cost; carbon credits use the Safeguard basis below). BF-BOF: worldsteel
+        # 2025 CO2 intensity. This system: cradle-to-gate = EAF Scope 1 + grid
+        # Scope 2 + ore pelletising + upstream natural gas (NGA 2026).
         grid_emissions_tpy = grid_mwh_yr * cfg.grid_emissions_kg_co2_per_mwh / 1000
         bfbof_baseline_emissions_tpy = cfg.steel_tpy * cfg.bfbof_co2_kg_per_t_steel / 1000
         system_scope12_tpy = eaf_co2_tpy + grid_emissions_tpy
         pellet_upstream_tpy = cfg.pellet_upstream_co2_kg_per_t_steel * cfg.steel_tpy / 1000
+        # Upstream gas: feed CH4 (HHV) × NGA Scope 3 factor.
+        ng_upstream_tpy = (
+            ch4_tpy_calc * 1000 * CH4_HHV_GJ_PER_KG * cfg.ng_upstream_kg_co2e_per_gj / 1000
+        )
         emission_reduction_tpy = (
             bfbof_baseline_emissions_tpy - system_scope12_tpy - pellet_upstream_tpy
+            - ng_upstream_tpy
         )
-        # Carbon credits scale with renewable fraction: green steel credit schemes
-        # require demonstrable clean-energy credentials. At 0% renewable (full
-        # grid), no green premium claim can be made; at 100% RE the full
-        # emission-reduction credit is earned. Linear scaling in between.
+        # Safeguard Mechanism credits (economics/safeguard.py). Baseline from the
+        # primary-iron and ferrous-feed production variables at Schedule 1
+        # defaults, declining to zero by FY2049-50; covered emissions = facility
+        # Scope 1 (EAF). Levelised over the project life at the real discount
+        # rate so it sits in the annuity LCOP. Replaces (2026-12-21) CO2 avoided
+        # vs BF-BOF × renewable fraction, which paid on Scope 2/3 savings the
+        # scheme does not recognise.
+        _gangue_tpy = iron_ore_tpy - dri_result['mass_flows']['oxide_tpy']
+        safeguard_iron_pv_tpy = max(dri_tpy - _gangue_tpy, 0.0)
+        safeguard_scope1_tpy = eaf_co2_tpy
+        safeguard_rows = smc_schedule(
+            metallic_iron_tpy=safeguard_iron_pv_tpy,
+            steel_tpy=cfg.steel_tpy,
+            scope1_tpy=safeguard_scope1_tpy,
+            first_fy_end=cfg.safeguard_first_fy_end,
+            life_years=cfg.project_life_years,
+            decline_scale=cfg.safeguard_decline_scale,
+        )
+        safeguard_levelised_usd_yr = levelised_smc_revenue(
+            safeguard_rows, cfg.carbon_credit_usd_per_t, cfg.discount_rate)
         carbon_credit_revenue_usd_yr = (
-            max(0.0, emission_reduction_tpy) * cfg.carbon_credit_usd_per_t
-            * cfg.renewable_fraction
-            if cfg.include_carbon_credit else 0.0
+            safeguard_levelised_usd_yr if cfg.include_carbon_credit else 0.0
         )
 
         # H2 export (none assumed — all H2 to DRI)
@@ -1061,6 +1232,7 @@ class IntegratedSystemController:
                 'tes_tpy': alloc_tes,
                 'eaf_carbon_tpy': alloc_eaf_carbon,
                 'battery_tpy': alloc_battery,
+                'recarburiser_tpy': alloc_recarburiser,
                 'commodity_tpy': alloc_commodity,
                 'tes_fraction': cfg.graphite_tes_fraction,
                 'eaf_fraction': alloc_eaf_carbon / total_graphite_tpy if total_graphite_tpy else 0.0,
@@ -1072,6 +1244,7 @@ class IntegratedSystemController:
                 'tes_usd_m_yr': graphite_revenue_tes / 1e6,
                 'eaf_usd_m_yr': graphite_revenue_eaf / 1e6,
                 'battery_usd_m_yr': graphite_revenue_battery / 1e6,
+                'recarburiser_usd_m_yr': graphite_revenue_recarburiser / 1e6,
                 'commodity_usd_m_yr': graphite_revenue_commodity / 1e6,
                 'total_usd_m_yr': total_graphite_revenue_usd / 1e6,
                 'blended_price_usd_per_t': blended_graphite_price,
@@ -1092,6 +1265,7 @@ class IntegratedSystemController:
                 'capex_contingency_usd_m': capex_contingency_usd_m,
                 'capex_owners_usd_m': capex_owners_usd_m,
                 'total_capex_usd_m': total_capex_usd_m,
+                'capex_licence_usd_m': capex_licence_usd_m,  # inside capex_mp_reactor_usd_m
                 # Annualised CAPEX
                 'annual_capex_usd_m': annual_capex_usd / 1e6,
                 # OPEX (A$ M/yr)
@@ -1100,12 +1274,18 @@ class IntegratedSystemController:
                 'catalyst_cost_usd_m_yr': catalyst_cost_usd_yr / 1e6,
                 'elec_cost_usd_m_yr': elec_cost_usd_yr / 1e6,
                 'fixed_om_usd_m_yr': fixed_om_usd_yr / 1e6,
+                # Per-unit fixed O&M (A$ M/yr); sums to fixed_om_usd_m_yr.
+                **{f'fixed_om_{k}_usd_m_yr': v / 1e6
+                   for k, v in fixed_om_by_unit_usd_yr.items()},
                 'eaf_carbon_cost_usd_m_yr': eaf_carbon_cost_usd_yr / 1e6,
                 'steel_consumables_usd_m_yr': steel_consumables_usd_yr / 1e6,
                 'labour_usd_m_yr': labour_usd_yr / 1e6,
                 'total_opex_usd_m_yr': total_opex_usd_yr / 1e6,
                 # Revenues (A$ M/yr)
-                'steel_revenue_usd_m_yr': steel_revenue_usd_yr / 1e6,
+                'steel_revenue_usd_m_yr': steel_revenue_usd_yr / 1e6,   # incl. premium
+                'steel_premium_revenue_usd_m_yr': steel_premium_revenue_usd_yr / 1e6,
+                'steel_price_aud_per_t': cfg.steel_price_usd_per_t,
+                'green_premium_aud_per_t': cfg.green_premium_aud_per_t,
                 'graphite_revenue_usd_m_yr': graphite_revenue_usd_yr / 1e6,
                 'carbon_credit_revenue_usd_m_yr': carbon_credit_revenue_usd_yr / 1e6,
                 'total_revenue_usd_m_yr': total_revenue_usd_yr / 1e6,
@@ -1141,17 +1321,34 @@ class IntegratedSystemController:
                 # pelletising; HYBRIT-style fossil-free pelletising ≈ 0.
                 'pellet_upstream_co2_tpy': cfg.pellet_upstream_co2_kg_per_t_steel * cfg.steel_tpy / 1000,
                 'pellet_upstream_kg_co2_per_t_steel': cfg.pellet_upstream_co2_kg_per_t_steel,
+                # Scope 3 (upstream): natural gas production and transmission (NGA 2026).
+                'ng_upstream_co2_tpy': ng_upstream_tpy,
+                'ng_upstream_kg_co2_per_t_steel': (
+                    ng_upstream_tpy * 1000 / cfg.steel_tpy if cfg.steel_tpy > 0 else 0.0
+                ),
                 'bfbof_baseline_emissions_tpy': bfbof_baseline_emissions_tpy,
                 'emission_reduction_tpy': emission_reduction_tpy,
+                # Safeguard Mechanism (economics/safeguard.py) — computed whether
+                # or not credits are switched on, so pages can show the option.
+                'safeguard_metallic_iron_tpy': safeguard_iron_pv_tpy,
+                'safeguard_scope1_tpy': safeguard_scope1_tpy,
+                'safeguard_first_year_smc_tpy': safeguard_rows[0]['smc_tpy'] if safeguard_rows else 0.0,
+                'safeguard_first_year_baseline_tpy': safeguard_rows[0]['baseline_tpy'] if safeguard_rows else 0.0,
+                'safeguard_levelised_revenue_aud_m_yr': safeguard_levelised_usd_yr / 1e6,
+                'safeguard_levelised_aud_per_t_steel': (
+                    safeguard_levelised_usd_yr / cfg.steel_tpy if cfg.steel_tpy > 0 else 0.0
+                ),
+                'safeguard_schedule': safeguard_rows,
                 # Scope 1+2 only (operational footprint at the steel mill)
                 'emissions_intensity_kg_co2_per_t_steel': (
                     (eaf_co2_tpy + grid_emissions_tpy) * 1000 / cfg.steel_tpy
                     if cfg.steel_tpy > 0 else 0.0
                 ),
-                # Scope 1+2+3 including upstream pelletising (full cradle-to-gate
-                # operational + upstream materials emissions intensity)
+                # Scope 1+2 + upstream pelletising + upstream natural gas — the
+                # boundary of the worldsteel CO2 indicator it is compared with.
+                # Upstream gas added 2026-12-21.
                 'cradle_to_gate_kg_co2_per_t_steel': (
-                    (eaf_co2_tpy + grid_emissions_tpy) * 1000 / cfg.steel_tpy
+                    (eaf_co2_tpy + grid_emissions_tpy + ng_upstream_tpy) * 1000 / cfg.steel_tpy
                     + cfg.pellet_upstream_co2_kg_per_t_steel
                     if cfg.steel_tpy > 0 else 0.0
                 ),
@@ -1218,7 +1415,14 @@ class IntegratedSystemController:
                 # did not respond to `discount_rate` at all.
                 'discount_rate': cfg.discount_rate,
                 'project_life_years': cfg.project_life_years,
-                'fixed_om_fraction': FIXED_OM_FRACTION,
+                # Blended effective fraction (fixed O&M ÷ total CAPEX) — for
+                # labels. Per-unit rates follow.
+                'fixed_om_fraction': (fixed_om_usd_yr / (total_capex_usd_m * 1e6)
+                                      if total_capex_usd_m > 0 else 0.0),
+                'fixed_om_fraction_mp': cfg.fixed_om_fraction_mp,
+                'fixed_om_fraction_steel': cfg.fixed_om_fraction_steel,
+                'fixed_om_fraction_tes': cfg.fixed_om_fraction_tes,
+                'renewable_fixed_om_aud_per_kw_yr': cfg.renewable_fixed_om_aud_per_kw_yr,
             }
         }
 

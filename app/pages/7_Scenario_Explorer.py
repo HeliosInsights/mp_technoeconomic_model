@@ -14,6 +14,7 @@ from app.utils.theme import inject_theme
 from app.utils.model_runner import run_model, chart_layout
 from app.utils.sidebar import (reactor_type_indicator, STEEL_SCALE_STOPS_KT,
                                iron_ore_type_select)
+from app.utils.defaults import DEFAULTS as _D
 
 st.set_page_config(page_title="Scenario Explorer", layout="wide")
 inject_theme()
@@ -37,8 +38,8 @@ with st.sidebar:
     ) * 1_000
 
     st.header("Feedstock Prices")
-    ng_price    = st.slider("Natural gas ($/GJ)",       3.0, 20.0, 6.5, 0.5)
-    ore_price   = st.slider("Iron ore DR-grade ($/t)",  80,  250,  175,  5)
+    ng_price    = st.slider("Natural gas ($/GJ)",       3.0, 20.0, float(_D.ng_price_usd_per_gj), 0.5)
+    ore_price   = st.slider("Iron ore DR-grade ($/t)",  80,  350,  int(_D.iron_ore_usd_per_t / 5) * 5,  5)
     ore_grade   = st.slider("Ore Fe grade (%)",         60,  70,   67,   1) / 100
     ore_type    = iron_ore_type_select()
     # The Hazer process consumes low-grade iron ore fines as a disposable catalyst.
@@ -54,21 +55,22 @@ with st.sidebar:
     st.header("Energy")
     elec_price  = st.slider("Grid electricity ($/MWh)", 30,  150,  80,   5)
     re_frac     = st.slider("Renewable fraction (%)",   0,   100,  80,   10) / 100
-    re_capex    = st.slider("Renewable CAPEX ($/W)",    0.8, 2.5,  1.5,  0.1)
+    re_capex    = st.slider("Renewable CAPEX ($/W)",    0.8, 3.0,  float(_D.capex_renewable_usd_m_per_mw),  0.1)
 
     st.header("TES")
     tes_hours   = st.slider("TES storage hours",        4,   24,   12,   2)
     tes_cost    = st.slider("TES cost ($/kWh_th)",      5,   30,   15,   1)
 
     st.header("Graphite Markets")
-    bat_frac    = st.slider("Battery-grade fraction (%)",  0, 40, 5, 1)  / 100
-    bat_price   = st.slider("Battery-grade price ($/t)",   800, 3000, 1500, 50)
-    com_price   = st.slider("Commodity price ($/t)",       150, 600,  300,  25)
+    bat_frac    = st.slider("Battery-grade fraction (%)",  0, 40, int(round(_D.graphite_battery_fraction * 100)), 1)  / 100
+    bat_price   = st.slider("Battery-grade price ($/t)",   800, 3000, int(_D.graphite_price_battery_usd_per_t), 50)
+    com_price   = st.slider("Commodity price ($/t)",       0, 600,  int(_D.graphite_price_commodity_usd_per_t),  10)
 
     st.header("Revenue & Credits")
     inc_cc      = st.toggle("Include carbon credits", value=False,
                             help="Off = Hazer presentation baseline")
-    carbon_cr   = st.slider("Carbon credit ($/t CO₂)",    0, 200, 30, 5,
+    carbon_cr   = st.slider("Safeguard credit (A$/t CO₂e)", 0, 200,
+                            int(_D.carbon_credit_usd_per_t), 1,
                             disabled=not inc_cc)
 
     st.header("Finance")
@@ -111,17 +113,20 @@ em  = r["emissions"]
 gr  = r["graphite_revenue"]
 gp  = r["green_premium"]
 
-BFBOF_TOTAL = 450
+# BF-BOF benchmark from the model (A$766/t, GEI 2024 US$536 at 0.70); was a
+# hard-coded 450 until 2026-12-21.
+BFBOF_TOTAL = gp["bfbof_baseline_usd_per_t"]
 
 # ── LCOH build-up (shared by KPI row and waterfall — uses sidebar sliders) ───
 # Per-kg-H₂ cost components attributable to the methane pyrolysis plant.
-crf = 0.08 * (1.08 ** 20) / ((1.08 ** 20) - 1)
-h2_kg_yr = mf["h2_production_kg_per_h"] * 8000
+_cfg_r = r["config"]
+_d, _n = _cfg_r["discount_rate"], _cfg_r["project_life_years"]
+crf = _d * (1 + _d) ** _n / ((1 + _d) ** _n - 1) if _d > 0 else 1.0 / _n
+h2_kg_yr = mf["h2_production_kg_per_h"] * _cfg_r.get("operating_hours", 8000)
 
-mp_capex_per_kg    = e["capex_mp_reactor_usd_m"] * 1e6 * crf / h2_kg_yr
+mp_capex_per_kg    = e.get("capex_mp_reactor_all_in_usd_m", e["capex_mp_reactor_usd_m"]) * 1e6 * crf / h2_kg_yr
 mp_ng_per_kg       = e["ng_cost_usd_m_yr"] * 1e6 / h2_kg_yr
-mp_om_per_kg       = (e["fixed_om_usd_m_yr"] * 1e6 *
-                      (e["capex_mp_reactor_usd_m"] / e["total_capex_usd_m"])) / h2_kg_yr
+mp_om_per_kg       = e["fixed_om_mp_reactor_usd_m_yr"] * 1e6 / h2_kg_yr
 mp_catalyst_per_kg = e.get("catalyst_cost_usd_m_yr", 0.0) * 1e6 / h2_kg_yr
 mp_elec_per_kg     = e.get("mp_elec_cost_usd_m_yr", 0.0) * 1e6 / h2_kg_yr
 
@@ -225,12 +230,12 @@ with col_l:
                "prefix": "$", "suffix": "/t vs BF-BOF"},
         number={"prefix": "$", "suffix": "/t"},
         gauge={
-            "axis": {"range": [300, 1200], "tickprefix": "$"},
+            "axis": {"range": [400, 1400], "tickprefix": "$"},
             "bar": {"color": "#C0392B"},
             "steps": [
-                {"range": [300, 450], "color": "#D5F5E3"},
-                {"range": [450, 700], "color": "#FDEBD0"},
-                {"range": [700, 1200], "color": "#FADBD8"},
+                {"range": [400, BFBOF_TOTAL], "color": "#D5F5E3"},
+                {"range": [BFBOF_TOTAL, BFBOF_TOTAL + 250], "color": "#FDEBD0"},
+                {"range": [BFBOF_TOTAL + 250, 1400], "color": "#FADBD8"},
             ],
             "threshold": {
                 "line": {"color": "#1E8449", "width": 3},

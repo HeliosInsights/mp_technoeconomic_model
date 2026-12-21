@@ -214,13 +214,13 @@ parameters:
         section: "Process Design Package"
         quote: "commercial-scale design enabling global deployment"
         extracted: true
-        confidence: "high"
+        confidence: "low"   # regraded 2026-12-21: the PDP publishes no cost figure
       - pdf: "gemini_whyalla_capex_assessment_2026.pdf"
         page: 5
         section: "Hazer Commercial Pyrolysis Plant Module"
         quote: "a 30 ktpa to 50 ktpa commercial hydrogen facility requires AUD 220 million to AUD 350 million"
         extracted: true
-        confidence: "medium"
+        confidence: "low"   # regraded 2026-12-21: AI-generated document
       - pdf: "gemini_whyalla_capex_assessment_2026.pdf"
         page: 2
         section: "Capital benchmark table"
@@ -242,9 +242,15 @@ parameters:
       suggested raising the rate; that was computed against an arbitrary 40 ktpa
       midpoint rather than the PDP's stated 30 ktpa, and is superseded.)
       On a 100 percent H2 basis one 30 ktpa module supports ~492 kt/yr steel.
+      2026-12-21 — CURRENCY RESTORED AND REGRADED. The source is in A$; converting
+      it to USD at 0.66 and then entering the USD figure in the AUD model understated
+      it ~1.5x. The model rate is now 8.5 / 0.66 = A$12.9M per kt/yr H2. The only cost
+      figure is AI-generated (gemini_whyalla_capex_assessment_2026.pdf); the KBR PDP
+      quotes no number. Treat as UNVERIFIED; independent band US$4,700-11,700/t·yr
+      (UVic 50 t/d, fired to electric-arc, Sep 2023 USD) as a sensitivity.
     category: "economics"
     model_parameter: "capex_mp_reactor_usd_m_per_kt_h2"
-    last_reviewed: "2026-07-29"
+    last_reviewed: "2026-12-21"
 
   pyrolysis_energy_intensity:
     name: "Methane pyrolysis electrical energy intensity"
@@ -381,6 +387,102 @@ parameters:
     model_parameter: "IntegratedSystemConfig.dri_eaf_co2_kg_per_t_steel"
     last_reviewed: "2026-12-21"
 
+  natural_gas_contract_price:
+    name: "Natural gas price, large-industrial long-term contract (by region)"
+    value: 11.5
+    unit: "A$/GJ (HHV)"
+    value_range: [6.5, 13.0]
+    description: >-
+      SA/Whyalla base 11.5; WA/Kwinana 7.4; subsidised Santos-SA scenario 6.5 (the
+      former default, unsupported by any published contract). User decision
+      2026-12-21 after research into large anchor-customer contract pricing.
+    sources:
+      - url: "https://www.aer.gov.au/system/files/2026-04/AER%20Wholesale%20Gas%20Report%20-%202026%20Gas%20Reserves%20Price%20Assumptions.pdf"
+        quote: "median contracted reserves price for 2026 was $11.07 per GJ"
+        extracted: false
+        confidence: "high"
+      - url: "https://www.accc.gov.au/media-release/more-gas-contracted-under-long-term-agreements-as-prices-remain-stable"
+        quote: "Average prices under long-term contracts for 2027 and 2028 supply remained steady at around $12 to $13 per gigajoule"
+        extracted: false
+        confidence: "high"
+      - url: "https://www.aemo.com.au/-/media/files/gas/national_planning_and_forecasting/gsoo/2026/2026-acil-allen-2025-projections.pdf"
+        section: "4.1.2 Industrial prices"
+        quote: "We expect that larger industrial producers are likely to negotiate prices around the $12/GJ mark in the short term."
+        extracted: true
+        confidence: "high"
+      - url: "https://www.aemo.com.au/-/media/files/gas/national_planning_and_forecasting/wa_gsoo/2025/2025-wa-gas-statement-of-opportunities.pdf"
+        quote: "The average gas contract price increased to $7.37/GJ in Q2 2025"
+        extracted: false
+        confidence: "high"
+    notes: >-
+      Santos-SA price (20 PJ/yr from 2030, indexed with prepayment) undisclosed.
+      Pipeline transport to site not added. See docs/research/GAS_PRICE_EVIDENCE_2026-12.md.
+    category: "economics"
+    model_parameter: "IntegratedSystemConfig.ng_price_usd_per_gj"
+    last_reviewed: "2026-12-21"
+
+  graphite_market_prices:
+    name: "Graphite prices by market (base case)"
+    value: 140
+    unit: "A$/t (bulk commodity); 380 recarburiser"
+    value_range: [0, 400]
+    description: >-
+      Recarburiser A$380/t for up to 8,500 t/yr of external offtake (and as the own-EAF
+      transfer price); bulk remainder A$140/t; no TES-grade or battery-grade sales in
+      the base case. User decision 2026-12-21.
+    sources:
+      - pdf: "https://announcements.asx.com.au/asxpdf/20260319/pdf/06xlbn28t64p4j.pdf (Hazer ASX, Mar 2026)"
+        quote: "landed (Bunbury) anthracite price less 5%; up to 8,500 t/yr from 2030"
+        extracted: false
+        confidence: "medium"
+      - url: "https://doi.org/10.3390/gases6020018"
+        section: "Musa et al. 2026 — bulk construction / asphalt outlets"
+        quote: "US$0-100/t"
+        extracted: false
+        confidence: "low"
+    notes: >-
+      Both offtakes (Green Steel of WA LOI; Generation Steel in-principle at A$400/t, Dec
+      2026) are non-binding. One 1.2 Mt plant makes ~242 kt/yr, ~5 % of 2023 world
+      graphite consumption (IEA GCMO 2024), so price-taking at any higher price is unsafe.
+    category: "economics"
+    model_parameter: "IntegratedSystemConfig.graphite_price_*; graphite_recarburiser_offtake_tpy"
+    last_reviewed: "2026-12-21"
+
+  renewable_capex_blend:
+    name: "Renewable CAPEX, solar+wind blend at ~30 % CF"
+    value: 2.2
+    unit: "A$M/MW"
+    value_range: [1.46, 2.2]
+    description: >-
+      CSIRO GenCost 2025-26 (real 2025-26 A$, overnight): single-axis solar A$1,621/kW,
+      onshore wind A$3,248/kW; a 30 %-CF blend is ~A$2.18M/MW for a 2026 build, 1.82 in
+      2030 (Current Policies), 1.46 in 2030 (low path).
+    sources:
+      - url: "https://www.csiro.au/-/media/Energy/GenCost-2025-26-Final/GenCost_2025-26_Final_Report_20260715.pdf"
+        section: "Tables B.1, B.9"
+        extracted: false
+        confidence: "high"
+    category: "economics"
+    model_parameter: "IntegratedSystemConfig.capex_renewable_usd_m_per_mw"
+    last_reviewed: "2026-12-21"
+
+  usd_aud_exchange_rate:
+    name: "USD per AUD for converting USD-sourced inputs"
+    value: 0.70
+    unit: "USD/AUD"
+    value_range: [0.645, 0.703]
+    sources:
+      - url: "https://www.rba.gov.au/statistics/tables/csv/f11.1-data.csv"
+        quote: "2026 YTD mean 0.703; 0.701 on 21 Oct 2026; 2024 0.660; 2025 0.645"
+        extracted: false
+        confidence: "high"
+    notes: >-
+      One rate for all inputs; per-cost-year conversion not yet done. Applied 2026-12-21
+      to iron ore, DRI and EAF CAPEX, steel OPEX and the cost benchmarks.
+    category: "economics"
+    model_parameter: "constants.economic.USD_PER_AUD"
+    last_reviewed: "2026-12-21"
+
   santos_whyalla_gas_contract:
     name: "Santos gas supply to Whyalla — volume and term"
     value: 20
@@ -438,6 +540,130 @@ parameters:
     category: "commodity"
     model_parameter: "ng_price_usd_per_gj"
     last_reviewed: "2026-07-29"
+
+  steel_price_billet:
+    name: "Steel selling price — billet at import parity"
+    value: 745
+    unit: "A$/t"
+    value_range: [715, 770]
+    sources:
+      - url: "https://www.bigmint.co/insights/detail/weekly-round-up-global-billet-prices-soften-amid-cautious-buying-and-weak-steel-demand-817223"
+        quote: "SE Asia import (Manila/Indonesia 5SP) CFR US$480-505/t, Dec 2026"
+        extracted: false
+        confidence: "medium"
+    notes: >-
+      Landed ≈ US$500-540 with an assumed freight/port allowance, at 0.70 → A$715-770.
+      Rolled-product prices are not usable (no rolling cost in the model). See
+      docs/research/STEEL_PRICE_EVIDENCE_2026-12.md.
+    category: "economics"
+    model_parameter: "steel_price_usd_per_t"
+    last_reviewed: "2026-12-21"
+
+  green_steel_premium:
+    name: "Green steel premium (European flat steel spot)"
+    value: 206
+    unit: "A$/t"
+    value_range: [0, 330]
+    sources:
+      - url: "https://www.fastmarkets.com/insights/global-green-steel-markets-in-2026-regulation-costs-and-regional-divergence/"
+        quote: "Flat steel < 0.8 t CO2/t premium €125/t (down from €160); spot trade nearly absent"
+        extracted: false
+        confidence: "medium"
+      - url: "https://eurometal.net/europes-green-flat-steel-trade-slow-selective-premium-deals-reported/"
+        quote: "Offtake deals €180-200/t, Jun 2026"
+        extracted: false
+        confidence: "medium"
+    notes: >-
+      €125 × 1.65 EUR→AUD (RBA/ECB reference ~1.66, 11 Dec 2026; 90-day 1.59-1.66;
+      secondary aggregator, verify against RBA F11). Flat-steel premium; no billet or
+      Australian premium observed. Base case by user decision 2026-12-21; run 0.
+    category: "economics"
+    model_parameter: "green_premium_aud_per_t"
+    last_reviewed: "2026-12-21"
+
+  safeguard_steel_baseline:
+    name: "Safeguard Mechanism default emissions intensities — steel transition"
+    value: [2.08, 0.0981]
+    unit: "t CO2-e per t metallic iron; per t cast steel (AR5)"
+    sources:
+      - url: "https://www.dcceew.gov.au/sites/default/files/documents/safeguard-mechanism-document-production-variable-definitions-2024.pdf"
+        quote: "Part 20, Div 4 Primary iron 2.08 (best practice 1.77) tonnes of metallic iron products; Div 9 Continuously cast carbon steel ... (cold ferrous feed) 0.0981; items 39A Primary iron (steelmaking) and 44A Ferrous feed (steelmaking) for facilities with primary steel as a historical production variable (ss 14A, 19A)"
+        extracted: true
+        confidence: "high"
+      - url: "https://cer.gov.au/NGER/The-Safeguard-Mechanism/The-Safeguard-Mechanism-for-financial-years-commencing-on-or-after-1-July-2023/Safeguard-Mechanism-credit-units"
+        quote: "Some facilities below the threshold may still be eligible if they were previously covered"
+        extracted: false
+        confidence: "high"
+    notes: >-
+      Decline 4.9 %/yr to FY2029-30 then 3.285 %/yr to zero in FY2049-50 (legislated).
+      Which default applies to 39A/44A is inferred from the Div 4 and Div 9 values; confirm
+      against the current Schedule 1. Pelletising treated as purchased.
+    category: "policy"
+    model_parameter: "economics.safeguard"
+    last_reviewed: "2026-12-21"
+
+  smc_price:
+    name: "Safeguard Mechanism credit price"
+    value: 38
+    unit: "A$/t CO2-e"
+    value_range: [30, 87.72]
+    sources:
+      - url: "https://cer.gov.au/markets/reports-and-data/quarterly-carbon-market-reports/quarterly-carbon-market-report-june-quarter-2026/australian-environmental-markets"
+        quote: "Cost containment measure fixed price $87.72 for 2026-27, rising CPI + 2 %"
+        extracted: false
+        confidence: "high"
+    notes: >-
+      SMCs A$38-39.25 (Jun-Aug 2026) and generic ACCUs A$37.50-37.75 (2026) per earlier
+      evidence (COMMERCIAL_COST_EVIDENCE.md; Argus, Carbon Pulse). No Dec 2026 quote found.
+    category: "policy"
+    model_parameter: "carbon_credit_usd_per_t"
+    last_reviewed: "2026-12-21"
+
+  nlr_steel_cost_functions:
+    name: "NLR 2026 steel cost functions — scale exponents and labour"
+    value: {eaf_exponent: 0.46, dri_exponent: 0.89, labour_usd_per_t_1_2mt: 63, labour_exponent: 0.25}
+    unit: "dimensionless; 2022 US$/t"
+    sources:
+      - url: "https://www.osti.gov/biblio/3419431"
+        quote: "EAF + casting n = 0.46; DRI shaft n = 0.89; labour US$72/t at 1 Mt, 46 at 1.79 Mt"
+        extracted: false
+        confidence: "medium"
+    notes: >-
+      Rates re-anchored at 1.2 Mt. Labour held flat below 0.5 Mt (extrapolation guard).
+      Re-anchored EAF rate at 100 kt (A$1.37M/kt) matches NLR's US$962/t·yr at 0.70.
+    category: "economics"
+    model_parameter: "constants.economic.CAPEX_SCALE_EXPONENT; LABOUR_*"
+    last_reviewed: "2026-12-21"
+
+  renewable_fixed_om:
+    name: "Renewables fixed O&M (GenCost 2026-27 draft)"
+    value: 17.8
+    unit: "A$/kW/yr (66 % solar / 34 % wind)"
+    sources:
+      - url: "docs/research/Methane Pyrolysis/MP Modelling/GenCost2026-27ConsultationDraftApxTables_20261124.xlsx"
+        quote: "Apx Table B.9: Large scale solar PV O&M fixed 12 $/kW; Wind onshore 29 $/kW"
+        extracted: true
+        confidence: "high"
+    category: "economics"
+    model_parameter: "renewable_fixed_om_aud_per_kw_yr"
+    last_reviewed: "2026-12-21"
+
+  eaf_electricity:
+    name: "EAF electricity, cold DRI charge"
+    value: 550
+    unit: "kWh/t liquid steel"
+    value_range: [530, 780]
+    sources:
+      - url: "https://www.osti.gov/biblio/3419431"
+        quote: "NLR 550 kWh/t; BNEF 530, Rosner 550, Bhaskar ~600, RMI 780 (COMMERCIAL_COST_EVIDENCE.md)"
+        extracted: false
+        confidence: "medium"
+    notes: >-
+      Less a 66 kWh/t hot-charge credit when dri_hot_charge is on → 484 net. Was 450 with the
+      credit taken again (double count) until 2026-12-21.
+    category: "process"
+    model_parameter: "eaf_elec_kwh_per_t_cold"
+    last_reviewed: "2026-12-21"
 
 claims:
   # Broader claims (e.g., efficiency assumptions, process viability)

@@ -15,6 +15,7 @@ from app.utils.theme import inject_theme
 from app.utils.model_runner import run_model
 from app.utils.sidebar import (reactor_type_indicator, steel_scale_slider,
                                iron_ore_type_indicator)
+from app.utils.defaults import DEFAULTS as _D
 
 st.set_page_config(page_title="Methane Pyrolysis", layout="wide")
 inject_theme()
@@ -37,7 +38,7 @@ with st.sidebar:
     st.header("Methane Pyrolysis Inputs")
 
     st.subheader("Feedstock & Scale")
-    ng_price     = st.slider("Natural gas price ($/GJ)", 1.0, 20.0, 6.5, 0.5)
+    ng_price     = st.slider("Natural gas price ($/GJ)", 1.0, 20.0, float(_D.ng_price_usd_per_gj), 0.5)
     fe_cat_price = st.slider(
         "Catalyst iron ore ($/kg)", 0.05, 1.00, 0.20, 0.05,
         help="Price of the low-grade iron-ore catalyst consumed in the reactor "
@@ -46,9 +47,9 @@ with st.sidebar:
     steel_tpy = steel_scale_slider()
 
     st.subheader("Graphite Markets")
-    bat_frac  = st.slider("Graphite to battery-grade (%)", 0, 40, 5) / 100
-    bat_price = st.slider("Battery-grade graphite price ($/t)", 800, 3000, 1500, 50)
-    com_price = st.slider("Commodity graphite price ($/t)", 150, 600, 300, 25)
+    bat_frac  = st.slider("Graphite to battery-grade (%)", 0, 40, int(round(_D.graphite_battery_fraction * 100))) / 100
+    bat_price = st.slider("Battery-grade graphite price ($/t)", 800, 3000, int(_D.graphite_price_battery_usd_per_t), 50)
+    com_price = st.slider("Commodity graphite price ($/t)", 0, 600, int(_D.graphite_price_commodity_usd_per_t), 10)
 
     st.subheader("Energy")
     elec_price = st.slider("Electricity price ($/MWh)", 20, 200, 80, 5,
@@ -58,7 +59,7 @@ with st.sidebar:
                                 "Higher → lower MP electricity OPEX and lower Scope 2 "
                                 "emissions → more carbon credit.") / 100
     re_capex   = st.slider(
-        "Renewable CAPEX ($/W)", 0.8, 2.5, 1.5, 0.1,
+        "Renewable CAPEX ($/W)", 0.8, 3.0, float(_D.capex_renewable_usd_m_per_mw), 0.1,
         help="Blended solar+wind installed cost. Drives the RE LCOE component "
              "in the levelised MP electricity cost.",
     )
@@ -66,7 +67,8 @@ with st.sidebar:
     st.subheader("Revenue & Credits")
     inc_cc   = st.toggle("Include carbon credits", value=False,
                          help="Off = no government scheme assumed")
-    cc_price = st.slider("Carbon credit price ($/t CO₂)", 0, 200, 30, 5,
+    cc_price = st.slider("Safeguard credit price (A$/t CO₂e)", 0, 200,
+                         int(_D.carbon_credit_usd_per_t), 1,
                          disabled=not inc_cc)
     _ore_type = iron_ore_type_indicator()
     _rtype = reactor_type_indicator()
@@ -110,8 +112,7 @@ h2_kg_yr = mf["h2_production_kg_per_h"] * cfg.get("operating_hours", 8000)
 _mp_capex_all_in = e.get("capex_mp_reactor_all_in_usd_m", e["capex_mp_reactor_usd_m"])
 mp_capex_per_kg    = _mp_capex_all_in * 1e6 * crf / h2_kg_yr
 mp_ng_per_kg       = e["ng_cost_usd_m_yr"] * 1e6 / h2_kg_yr
-mp_om_per_kg       = (e["fixed_om_usd_m_yr"] * 1e6 *
-                      (_mp_capex_all_in / e["total_capex_usd_m"])) / h2_kg_yr
+mp_om_per_kg       = e["fixed_om_mp_reactor_usd_m_yr"] * 1e6 / h2_kg_yr
 mp_catalyst_per_kg = e.get("catalyst_cost_usd_m_yr", 0.0) * 1e6 / h2_kg_yr
 mp_elec_per_kg     = e.get("mp_elec_cost_usd_m_yr", 0.0) * 1e6 / h2_kg_yr
 

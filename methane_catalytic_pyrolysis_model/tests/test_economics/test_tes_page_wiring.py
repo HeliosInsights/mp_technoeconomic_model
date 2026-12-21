@@ -40,7 +40,9 @@ def test_oversize_materially_moves_lcop():
     hi = IntegratedSystemController(
         IntegratedSystemConfig(steel_tpy=100_000, tes_oversize_factor=6.0)
     ).run()["economics"]["LCOP_steel_usd_per_t"]
-    assert hi - lo > 100, f"expected a large swing, got ${hi - lo:.0f}/t"
+    # Threshold lowered 100 → 30 on 2026-12-21: the DRI heat fix cut the store
+    # ~3x, so oversizing it moves LCOP less (≈ A$67/t at 6x). Still material.
+    assert hi - lo > 30, f"expected a material swing, got ${hi - lo:.0f}/t"
 
 
 def test_page_uses_the_shared_scale_slider():

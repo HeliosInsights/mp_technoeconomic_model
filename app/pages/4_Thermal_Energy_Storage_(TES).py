@@ -337,7 +337,7 @@ for (label, tc), col in zip(cost_scenarios.items(), sc_colours):
 
 fig_sens.add_hline(
     y=PRICE_BFBOF_STEEL_USD_PER_TONNE, line_dash="dash", line_color="#555",
-    annotation_text=f"BF-BOF ${PRICE_BFBOF_STEEL_USD_PER_TONNE}/t (Australia)",
+    annotation_text=f"BF-BOF A${PRICE_BFBOF_STEEL_USD_PER_TONNE:,.0f}/t (Australia, GEI US$536 converted)",
     annotation_position="bottom right")
 fig_sens.add_vline(x=tes_hours, line_dash="dot", line_color="#AAA",
                    annotation_text=f"{tes_hours}h selected")

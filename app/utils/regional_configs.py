@@ -9,12 +9,59 @@ BF-BOF cost components are independently set per region based on:
   - TransitionZero (2022) Global Steel Production Costs Analysis
   - IEA (2020) Iron and Steel Technology Roadmap, OECD Publishing
 
-All costs in 2023 USD. Carbon costs reflect current policy (not future targets).
+Carbon costs reflect current policy (not future targets).
+
+CURRENCY — known inconsistency. The model runs in A$. The two Australian
+entries' green inputs are sourced A$ (2026-12-21). Every other region's inputs,
+and every region's BF-BOF breakdown, are 2023 USD figures fed to the model
+unconverted, so cross-region comparisons mix currencies. Convert them before
+relying on this page's rankings.
 """
 
+from methane_catalytic_pyrolysis_model.constants.economic import (
+    NG_PRICE_SA_AUD_PER_GJ, NG_PRICE_WA_AUD_PER_GJ, PRICE_IRON_ORE_USD_PER_TONNE,
+    NG_SCOPE3_WA_METRO_KG_CO2E_PER_GJ,
+)
+
 REGIONS = {
-    "Australia": {
-        "label": "Australia",
+    "Australia — SA (Whyalla)": {
+        "label": "Australia — SA (Whyalla)",
+        "flag": "🇦🇺",
+        "context": (
+            "Whyalla, SA — east-coast gas market, Santos–SA supply from 2030. "
+            "Home market for methane pyrolysis technology. Abundant Pilbara ore, "
+            "east-coast gas, and excellent SA/WA solar+wind. Safeguard Mechanism "
+            "carbon liability rising to $75/t CO₂ by 2030."
+        ),
+        "reference_route": "BF-BOF",
+        "reference_co2_t_per_t_steel": 1.80,   # IEA average BF-BOF; AU mills broadly efficient
+        # ── Green steel model inputs ───────────────────────────────────────
+        "green": {
+            # A$, sourced 2026-12-21 — the model's own defaults (see constants/economic.py).
+            "ng_price_usd_per_gj":              NG_PRICE_SA_AUD_PER_GJ,   # east-coast large-industrial contract
+            "iron_ore_usd_per_t":               PRICE_IRON_ORE_USD_PER_TONNE,  # seaborne DR pellet, converted
+            "electricity_price_usd_per_mwh":    80.0,   # NEM SA wholesale (QED Q2 2026 ≈ A$79)
+            "renewable_fraction":               0.80,
+            "capex_renewable_usd_m_per_mw":     2.24,   # CSIRO GenCost 2026-27 draft solar+wind blend (2026)
+            "renewable_cf":                     0.30,   # SA blended: ~22% solar, ~38% wind
+            "carbon_credit_usd_per_t":          38.0,   # Safeguard Mechanism credits (SMC ~A$38, 2026)
+        },
+        # ── BF-BOF regional cost breakdown ($/t liquid steel) ─────────────
+        # Source: BlueScope Port Kembla public cost data; WSA; GS 2021
+        "bfbof": {
+            "Iron ore & sinter":    145,   # Pilbara ore advantage partially offset by pelletising
+            "Coking coal & coke":   150,   # AUS export coal ~$200/t; domestic slightly cheaper
+            "Flux & alloys":         20,
+            "Energy (gas/elec)":     30,   # Gas + grid electricity
+            "Labour":                80,   # High AU wage rates (~A$100k+ average)
+            "Maintenance":           38,
+            "CAPEX (annualised)":    82,   # Greenfield ~$900/t capacity × CRF
+            "Carbon cost":           18,   # Safeguard ~$35/t × 1.8 × 0.28 free-allocation haircut
+        },
+    },
+
+    "Australia — WA (Kwinana)": {
+        "label": "Australia — WA (Kwinana)",
         "flag": "🇦🇺",
         "context": (
             "Home market for methane pyrolysis technology. Abundant Pilbara ore, "
@@ -25,13 +72,15 @@ REGIONS = {
         "reference_co2_t_per_t_steel": 1.80,   # IEA average BF-BOF; AU mills broadly efficient
         # ── Green steel model inputs ───────────────────────────────────────
         "green": {
-            "ng_price_usd_per_gj":              10.0,
-            "iron_ore_usd_per_t":              130.0,   # Pilbara DR-grade, ex-mine + pelletising
-            "electricity_price_usd_per_mwh":    80.0,   # NEM PPA / spot blend
+            # A$, sourced 2026-12-21 — the model's own defaults (see constants/economic.py).
+            "ng_price_usd_per_gj":              NG_PRICE_WA_AUD_PER_GJ,   # WA average contract (AEMO WA GSOO 2025)
+            "ng_upstream_kg_co2e_per_gj":       NG_SCOPE3_WA_METRO_KG_CO2E_PER_GJ,  # NGA 2026 Table 6, WA metro
+            "iron_ore_usd_per_t":               PRICE_IRON_ORE_USD_PER_TONNE,  # seaborne DR pellet, converted
+            "electricity_price_usd_per_mwh":    80.0,   # WEM price not sourced; NEM SA figure used
             "renewable_fraction":               0.80,
-            "capex_renewable_usd_m_per_mw":     1.3,    # SA solar+wind blended installed
+            "capex_renewable_usd_m_per_mw":     2.24,   # CSIRO GenCost 2026-27 draft solar+wind blend (2026)
             "renewable_cf":                     0.30,   # SA blended: ~22% solar, ~38% wind
-            "carbon_credit_usd_per_t":          35.0,   # Safeguard Mechanism ACCUs
+            "carbon_credit_usd_per_t":          38.0,   # Safeguard Mechanism credits (SMC ~A$38, 2026)
         },
         # ── BF-BOF regional cost breakdown ($/t liquid steel) ─────────────
         # Source: BlueScope Port Kembla public cost data; WSA; GS 2021

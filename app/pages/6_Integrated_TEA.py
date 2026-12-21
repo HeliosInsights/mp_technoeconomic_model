@@ -12,6 +12,7 @@ import numpy as np
 
 from app.utils.theme import inject_theme
 from app.utils.model_runner import run_model, default_result, chart_layout
+from app.utils.defaults import DEFAULTS as _D
 from app.utils.sidebar import (reactor_type_indicator, steel_scale_slider,
                                iron_ore_type_indicator, HEATING_MODE_LABELS)
 
@@ -48,9 +49,10 @@ BFBOF = {k: round(v * _scale) for k, v in _BFBOF_SHAPE.items()}
 
 with st.sidebar:
     st.header("Base-Case Settings")
-    inc_cc  = st.toggle("Include carbon credits", value=False,
-                        help="Off = Hazer corporate presentation baseline (no subsidy assumed)")
-    cc_price = st.slider("Carbon credit price ($/t CO₂)", 0, 200, 30, 5, disabled=not inc_cc)
+    inc_cc  = st.toggle("Include Safeguard credits", value=False,
+                        help="Safeguard Mechanism credits (SMCs): Scope 1 below the default steel baseline (primary iron 2.08 + ferrous feed 0.098 t CO₂e/t), declining to zero by 2050, levelised over the project life. Off = no policy revenue.")
+    cc_price = st.slider("Safeguard credit price (A$/t CO₂e)", 0, 200,
+                         int(_D.carbon_credit_usd_per_t), 1, disabled=not inc_cc)
     st.divider()
     st.subheader("Plant scale")
     _steel_tpy = steel_scale_slider()
@@ -84,8 +86,28 @@ with st.sidebar:
         f"• MP-DRI-EAF, cradle-to-gate: **{_em.get('cradle_to_gate_kg_co2_per_t_steel', 0):,.0f} kg CO₂/t** (compared)  \n"
         f"• BF-BOF baseline: **{_gi0.get('bfbof_kg_co2_per_t_steel', 0):,.0f} kg CO₂/t** (worldsteel 2025)  \n"
         f"• DRI-EAF benchmark: **{_gi0.get('dri_eaf_kg_co2_per_t_steel', 0):,.0f} kg CO₂/t** (worldsteel 2025)  \n"
-        "• Not yet counted: upstream natural gas  \n"
+        f"• Upstream natural gas: **{_em.get('ng_upstream_kg_co2_per_t_steel', 0):,.0f} kg CO₂e/t** (NGA 2026 Scope 3)  \n"
         f"• Compared on: {_gi0.get('emissions_basis', '—')}"
+    )
+    # Read-only commercial assumptions (2026-12-21).
+    _ec, _cf = r["economics"], r["config"]
+    st.subheader("Commercial assumptions")
+    st.caption(
+        "Read-only — sourced defaults; see docs/CHANGES.md 2026-12-21h.  \n"
+        f"• Steel price: **A${_ec.get('steel_price_aud_per_t', 0):,.0f}/t** billet, import parity  \n"
+        f"• Green premium: **A${_ec.get('green_premium_aud_per_t', 0):,.0f}/t** "
+        "(EU spot €125 × 1.65; none observed in Australia)  \n"
+        f"• Discount rate: **{_cf.get('discount_rate', 0) * 100:.0f}% real pre-tax**, "
+        f"{_cf.get('project_life_years', 0)} years  \n"
+        f"• Fixed O&M: pyrolysis **{_cf.get('fixed_om_fraction_mp', 0):.0%}**, steel "
+        f"**{_cf.get('fixed_om_fraction_steel', 0):.0%}**, renewables "
+        f"**A${_cf.get('renewable_fixed_om_aud_per_kw_yr', 0):.1f}/kW/yr** (GenCost)  \n"
+        f"• Labour: **A${_ec.get('labour_usd_m_yr', 0) * 1e6 / S:,.0f}/t** (NLR 2026, scale-dependent)  \n"
+        f"• Pyrolysis FOAK ×**{_D.foak_capex_multiplier_hazer:.1f}**, licence fee "
+        f"**A${_ec.get('capex_licence_usd_m', 0):,.0f}M** (both scenarios only)  \n"
+        f"• Safeguard credits worth **A${_em.get('safeguard_levelised_aud_per_t_steel', 0):,.0f}/t** "
+        f"levelised at A${cc_price:,.0f}/t CO₂e — "
+        f"**{'on' if inc_cc else 'off'}**"
     )
 _grid_pct = int(round((1 - r["config"].get("renewable_fraction", 0.80)) * 100))
 
@@ -96,7 +118,7 @@ _grid_pct = int(round((1 - r["config"].get("renewable_fraction", 0.80)) * 100))
 _disc = r["config"].get("discount_rate", 0.08)
 _life = r["config"].get("project_life_years", 20)
 CRF = _disc * (1 + _disc) ** _life / ((1 + _disc) ** _life - 1) if _disc > 0 else 1.0 / _life
-_om_pct = r["config"].get("fixed_om_fraction", 0.02) * 100
+_om_pct = r["config"].get("fixed_om_fraction", 0.02) * 100   # blended across units
 
 def per_t(x_m):
     return x_m * 1e6 / S
@@ -111,7 +133,7 @@ GREEN = {
     "CAPEX: Pyrolysis":                  per_t(e["capex_mp_reactor_usd_m"])  * CRF,
     "CAPEX: Renewable + TES":            per_t(e["capex_renewable_usd_m"] + e["capex_tes_usd_m"]) * CRF,
     "CAPEX: contingency + owner's":      per_t(e.get("capex_epcm_usd_m", 0) + e.get("capex_contingency_usd_m", 0) + e.get("capex_owners_usd_m", 0)) * CRF,
-    f"Fixed O&M ({_om_pct:.0f}% CAPEX)": per_t(e["fixed_om_usd_m_yr"]),
+    f"Fixed O&M (blended {_om_pct:.1f}% CAPEX)": per_t(e["fixed_om_usd_m_yr"]),
     "Iron ore (DR-grade)":               per_t(e["iron_ore_cost_usd_m_yr"]),
     "Natural gas (feed)":                per_t(e["ng_cost_usd_m_yr"]),
     f"Grid electricity ({_grid_pct}%)":  per_t(e["elec_cost_usd_m_yr"]),
@@ -132,7 +154,7 @@ st.divider()
 col_l, col_r = st.columns(2)
 
 with col_l:
-    st.subheader(f"BF-BOF Cost Stack (${BFBOF_TOTAL}/t)")
+    st.subheader(f"BF-BOF Cost Stack (A${BFBOF_TOTAL:,.0f}/t)")
     
     # A professional, high-contrast "Corporate Slate" palette
     colors = ["#264653", "#2a9d8f", "#8ab17d", "#b5838d", "#6d597a", "#355070", "#4a4e69"]
@@ -158,7 +180,7 @@ with col_l:
         line_dash="dot", 
         line_color="#333", 
         line_width=2,
-        annotation_text=f"Total: ${BFBOF_TOTAL}/t ",
+        annotation_text=f"Total: A${BFBOF_TOTAL:,.0f}/t ",
         annotation_position="top right",
         annotation_font=dict(size=12, color="#333", family="Inter, sans-serif")
     )
@@ -230,7 +252,7 @@ with col_r:
     )
     fig_wf.add_hline(
         y=BFBOF_TOTAL, line_dash="dot", line_color="#555", line_width=1.5,
-        annotation_text=f"BF-BOF ${BFBOF_TOTAL}/t",
+        annotation_text=f"BF-BOF A${BFBOF_TOTAL:,.0f}/t",
         annotation_position="bottom left", annotation_font=dict(size=11, color="#555"),
     )
 
@@ -316,7 +338,7 @@ def _fmt_delta(s):
 fig_lev = go.Figure()
 fig_lev.add_vrect(x0=0, x1=BFBOF_TOTAL, fillcolor="#27AE60", opacity=0.08, layer="below")
 fig_lev.add_vline(x=BFBOF_TOTAL, line_dash="dash", line_color="#555", line_width=2,
-                  annotation_text=f"BF-BOF ${BFBOF_TOTAL}/t",
+                  annotation_text=f"BF-BOF A${BFBOF_TOTAL:,.0f}/t",
                   annotation_position="bottom right")
 fig_lev.add_trace(go.Bar(
     x=lcops3,
@@ -349,8 +371,9 @@ all_lcop = lcops3[-1]
 if all_lcop > BFBOF_TOTAL:
     st.warning(
         f"**Remaining gap with all levers + 500kt scale: ${all_lcop - BFBOF_TOTAL:.0f}/t**  |  "
-        f"This gap can be closed by a carbon price of ~${BFBOF_TOTAL + 10:.0f}/t CO₂ or "
-        f"higher battery-grade graphite market penetration."
+        f"Closing it with a carbon price alone needs about "
+        f"\\${(all_lcop - BFBOF_TOTAL) / max(r['goods_impact'].get('co2_avoided_kg_per_t_steel', 0) / 1000, 1e-9):,.0f}/t CO₂ "
+        f"(gap ÷ {r['goods_impact'].get('co2_avoided_kg_per_t_steel', 0) / 1000:.2f} t CO₂ avoided per t steel)."
     )
 else:
     st.success(f"✅ **All levers scenario achieves ${all_lcop:.0f}/t — within the BF-BOF competitive zone.**")
@@ -360,9 +383,14 @@ st.divider()
 # ── Emissions intensity chart ─────────────────────────────────────────────────
 st.subheader("CO₂ Abatement Cost")
 em = r["emissions"]
-abatement_cost = (GREEN_TOTAL - BFBOF_TOTAL) / \
-                 ((1800 - em["emissions_intensity_kg_co2_per_t_steel"]) / 1000)
-_co2_abated_t = (1800 - em["emissions_intensity_kg_co2_per_t_steel"]) / 1000
+# CO₂ avoided per t steel on the model's comparison basis (worldsteel BF-BOF vs
+# cradle-to-gate) — the same figure as the goods table. Was a hard-coded 1,800
+# kg/t against Scope 1+2 until 2026-12-21.
+_gi_ab = r.get("goods_impact", {})
+_co2_bf_kg = _gi_ab.get("bfbof_kg_co2_per_t_steel", 0.0)
+_co2_mod_kg = _gi_ab.get("model_kg_co2_per_t_steel", 0.0)
+_co2_abated_t = max(_gi_ab.get("co2_avoided_kg_per_t_steel", 0.0), 1e-9) / 1000
+abatement_cost = (GREEN_TOTAL - BFBOF_TOTAL) / _co2_abated_t
 _abatement_context = (
     "below AU Safeguard Mechanism ($30–75)" if abatement_cost < 30
     else "below EU ETS ($75/t)" if abatement_cost < 75
@@ -375,8 +403,8 @@ st.metric(
     delta=_abatement_context,
     delta_color="normal" if abatement_cost < 130 else "inverse",
     help=(
-        f"(${GREEN_TOTAL:.0f} − ${BFBOF_TOTAL}) ÷ "
-        f"({1800:.0f} − {em['emissions_intensity_kg_co2_per_t_steel']:.0f} kg CO₂/t ÷ 1000) "
+        f"(A${GREEN_TOTAL:.0f} − A${BFBOF_TOTAL:,.0f}) ÷ "
+        f"(({_co2_bf_kg:,.0f} − {_co2_mod_kg:,.0f}) kg CO₂/t ÷ 1000, worldsteel BF-BOF vs cradle-to-gate) "
         f"= ${abatement_cost:.0f}/t CO₂ avoided ({_co2_abated_t:.2f} t CO₂ abated per t steel)."
     )
 )
@@ -497,8 +525,9 @@ mc1.metric("NPV",                   f"${npv:.1f} M",   delta="Positive" if npv >
 mc2.metric("IRR",                   f"{irr:.1f}%" if irr else "N/A",
            delta="Above WACC" if irr and irr > 8 else "Below WACC",
            delta_color="normal" if irr and irr > 8 else "inverse")
-mc3.metric("Payback (undiscounted)", f"{pb:.1f} yr"  if pb < 99 else ">20 yr")
-mc4.metric("Payback (discounted)",   f"{pb_d:.1f} yr" if pb_d < 99 else ">20 yr")
+_life_lbl = f">{r['config'].get('project_life_years', 25)} yr"
+mc3.metric("Payback (undiscounted)", f"{pb:.1f} yr"  if pb < 99 else _life_lbl)
+mc4.metric("Payback (discounted)",   f"{pb_d:.1f} yr" if pb_d < 99 else _life_lbl)
 
 # S-curve chart
 years    = e.get("dcf_years", [])
@@ -622,9 +651,9 @@ if goods:
         "The DRI-EAF average may include coal-based DRI; against a gas-only DRI plant "
         "(~1.0–1.2 t/t on the model's own blocks) the saving is smaller. "
         "The model side is cradle-to-gate: "
-        "EAF direct + grid electricity + ore pelletising. Upstream natural gas (production "
-        "and methane leakage) is not yet counted on the model side, so read this as an "
-        "upper bound on the saving."
+        "EAF direct + grid electricity + ore pelletising + upstream natural gas (NGA 2026 Scope 3 "
+        "factor). The upstream factor rests on the inventory's ~0.5 % methane-leakage basis, which "
+        "independent studies consider low, so treat the saving as optimistic on that point."
     )
 
 st.divider()

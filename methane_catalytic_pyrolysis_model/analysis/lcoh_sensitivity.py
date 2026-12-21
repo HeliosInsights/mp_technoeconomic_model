@@ -86,15 +86,18 @@ def _compute_lcoh(
     if h2_kg_yr <= 0:
         return np.nan, np.nan, np.nan
 
-    # Capital recovery factor from sampled discount rate (20-year project life)
-    crf = discount_rate * (1 + discount_rate) ** 20 / ((1 + discount_rate) ** 20 - 1)
+    # Capital recovery factor from the sampled discount rate over the model's
+    # project life (was hard-coded to 20 years until 2026-12-21).
+    n = result.get("config", {}).get("project_life_years", 25)
+    crf = discount_rate * (1 + discount_rate) ** n / ((1 + discount_rate) ** n - 1)
 
     total_capex = max(e["total_capex_usd_m"], 1.0)
     mp_capex_share = e["capex_mp_reactor_usd_m"] / total_capex
 
     mp_capex  = e["capex_mp_reactor_usd_m"] * 1e6 * crf / h2_kg_yr
     mp_ng     = e["ng_cost_usd_m_yr"]                 * 1e6 / h2_kg_yr
-    mp_om     = e["fixed_om_usd_m_yr"] * 1e6 * mp_capex_share / h2_kg_yr
+    mp_om     = e.get("fixed_om_mp_reactor_usd_m_yr",
+                      e["fixed_om_usd_m_yr"] * mp_capex_share) * 1e6 / h2_kg_yr
     mp_cat    = e.get("catalyst_cost_usd_m_yr",  0.0) * 1e6 / h2_kg_yr
     mp_elec   = e.get("mp_elec_cost_usd_m_yr",   0.0) * 1e6 / h2_kg_yr
 

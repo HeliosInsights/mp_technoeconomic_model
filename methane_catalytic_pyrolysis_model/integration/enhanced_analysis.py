@@ -44,12 +44,16 @@ from methane_catalytic_pyrolysis_model.constants.economic import (
     OPEX_MAINTENANCE_FRACTION,
     PROJECT_LIFETIME_YEARS,
     DISCOUNT_RATE,
+    USD_PER_AUD,
 )
 
 # LCOP benchmarks for the green steel cost comparison
 BF_BOF_LCOP_USD_PER_T = PRICE_BFBOF_STEEL_USD_PER_TONNE
-GAS_DRI_EAF_LCOP_USD_PER_T = 550
-GREEN_H2_DRI_EAF_LCOP_USD_PER_T = 750
+# Gas-DRI-EAF and green-H2-DRI-EAF benchmarks: US$550 and US$750/t. No source
+# is recorded for either; they are treated as USD literature values and
+# converted at USD_PER_AUD (2026-12-21). Replace with sourced figures.
+GAS_DRI_EAF_LCOP_USD_PER_T = 550 / USD_PER_AUD
+GREEN_H2_DRI_EAF_LCOP_USD_PER_T = 750 / USD_PER_AUD
 
 # EAF carbon oxidation fraction (the rest stays in steel/slag)
 EAF_CARBON_OXIDATION_FRAC = 0.50
@@ -857,6 +861,7 @@ def enhance_result(result: Dict[str, Any], cfg) -> Dict[str, Any]:
             em['cradle_to_gate_kg_co2_per_t_steel'] = (
                 em['emissions_intensity_kg_co2_per_t_steel']
                 + em['pellet_upstream_kg_co2_per_t_steel']
+                + em.get('ng_upstream_kg_co2_per_t_steel', 0.0)
             )
         # Keep the headline reduction on the same (cradle-to-gate) figure, so it
         # agrees with the goods table and the dashboards after TES displacement.
@@ -959,7 +964,11 @@ def enhance_result(result: Dict[str, Any], cfg) -> Dict[str, Any]:
 
     methane_pyrolysis_capex_ann = methane_pyrolysis_capex_usd_m * 1e6 * crf
     methane_pyrolysis_frac      = methane_pyrolysis_capex_usd_m / ec['total_capex_usd_m']
-    methane_pyrolysis_om        = ec['fixed_om_usd_m_yr'] * 1e6 * methane_pyrolysis_frac
+    # Pyrolysis O&M at its own rate (3 %) since 2026-12-21; pro-rata fallback
+    # only for results built before per-unit O&M existed.
+    methane_pyrolysis_om        = (ec['fixed_om_mp_reactor_usd_m_yr'] * 1e6
+                                   if 'fixed_om_mp_reactor_usd_m_yr' in ec
+                                   else ec['fixed_om_usd_m_yr'] * 1e6 * methane_pyrolysis_frac)
     methane_pyrolysis_ng_cost   = ec['ng_cost_usd_m_yr'] * 1e6
     methane_pyrolysis_catalyst  = ec.get('catalyst_cost_usd_m_yr', 0.0) * 1e6
 
@@ -1111,7 +1120,9 @@ def enhance_result(result: Dict[str, Any], cfg) -> Dict[str, Any]:
     # Unclipped: negative = MP Plant (Hazer) is cheaper than that benchmark (an advantage)
     delta_vs_bfbof   = lcop_integrated - BF_BOF_LCOP_USD_PER_T
     delta_vs_greenh2 = lcop_integrated - GREEN_H2_DRI_EAF_LCOP_USD_PER_T
-    delta_vs_market  = lcop_integrated - PRICE_STEEL_USD_PER_TONNE
+    # Market = the model's commodity steel price (billet import parity), not
+    # the green premium on top.
+    delta_vs_market  = lcop_integrated - getattr(cfg, 'steel_price_usd_per_t', PRICE_STEEL_USD_PER_TONNE)
 
     # Emissions avoided vs BF-BOF, per tonne of steel and per unit of goods.
     # Same basis as the headline `emission_reduction_tpy`: worldsteel's 2025
@@ -1121,10 +1132,9 @@ def enhance_result(result: Dict[str, Any], cfg) -> Dict[str, Any]:
     # every input that moves emissions (renewable fraction, grid factor, heating
     # mode, EAF carbon oxidation, pellet upstream).
     #
-    # Boundary caveat (SUPERVISOR_REVIEW issue 5 / action 7): the model side
-    # still omits upstream natural gas (production, processing, methane
-    # leakage), which worldsteel's CO2 indicator counts for purchased fuels.
-    # Treat the result as an upper bound on the saving until it is booked.
+    # Boundary (SUPERVISOR_REVIEW action 7): since 2026-12-21 cradle-to-gate
+    # includes upstream natural gas at the NGA 2026 Scope 3 factor, matching
+    # worldsteel's CO2 indicator (which counts upstream of purchased fuels).
     _em = result.get('emissions', {})
     bfbof_kg_co2_per_t = (
         _em.get('bfbof_baseline_emissions_tpy', 0.0) * 1000.0 / steel_tpy
@@ -1152,7 +1162,7 @@ def enhance_result(result: Dict[str, Any], cfg) -> Dict[str, Any]:
         'dri_eaf_kg_co2_per_t_steel':           dri_eaf_kg_co2_per_t,
         'co2_avoided_vs_dri_eaf_kg_per_t_steel': co2_avoided_vs_dri_eaf_kg_per_t,
         'co2_reduction_vs_dri_eaf_pct':         co2_reduction_vs_dri_eaf_pct,
-        'emissions_basis':              ('Cradle-to-gate (EAF direct + grid + ore pelletising) '
+        'emissions_basis':              ('Cradle-to-gate (EAF direct + grid + ore pelletising + upstream gas) '
                                          'vs worldsteel 2025 BF-BOF and DRI-EAF CO₂ intensity'),
         'lcop_integrated_usd_per_t':  lcop_integrated,
         'delta_vs_bfbof_usd_per_t':   delta_vs_bfbof,
@@ -1162,7 +1172,7 @@ def enhance_result(result: Dict[str, Any], cfg) -> Dict[str, Any]:
             'bfbof_usd_per_t':    BF_BOF_LCOP_USD_PER_T,
             'gas_dri_usd_per_t':  GAS_DRI_EAF_LCOP_USD_PER_T,
             'green_h2_usd_per_t': GREEN_H2_DRI_EAF_LCOP_USD_PER_T,
-            'market_usd_per_t':   PRICE_STEEL_USD_PER_TONNE,
+            'market_usd_per_t':   getattr(cfg, 'steel_price_usd_per_t', PRICE_STEEL_USD_PER_TONNE),
         },
         'goods': [
             {

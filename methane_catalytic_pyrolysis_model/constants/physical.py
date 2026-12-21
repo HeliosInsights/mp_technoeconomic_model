@@ -80,7 +80,8 @@ DENSITY_STEEL = 7850
 # Heat capacities (J/kg·K, approximate)
 CP_H2 = 14300
 CP_CH4 = 2200
-CP_H2O = 4180
+CP_H2O = 4180          # LIQUID water. For steam use CP_STEAM.
+CP_STEAM = 2000        # water vapour, mean 25-450 °C (≈1.87 at 25, 2.05 at 450 °C)
 CP_GRAPHITE = 710
 CP_IRON = 450
 CP_STEEL = 490

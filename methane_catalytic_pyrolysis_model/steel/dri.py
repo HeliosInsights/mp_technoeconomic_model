@@ -34,7 +34,7 @@ from constants import (
     # Molecular weights
     MW_FE2O3, MW_FE, MW_H2, MW_H2O,
     # Heat capacities
-    CP_H2, CP_H2O, CP_IRON,
+    CP_H2, CP_H2O, CP_STEAM, CP_IRON,
     # Conversions
     CELSIUS_TO_KELVIN, BAR_TO_PA, TONNE_TO_KG, HOUR_TO_S,
     # Helper functions
@@ -61,6 +61,14 @@ class DRIConfiguration:
     # Drives reduction stoichiometry and reaction enthalpy — see
     # constants/process.py → IRON_ORE_TYPES.
     ore_grade: float = 0.65  # Fe content by mass fraction (e.g. 0.65 = 65% Fe, 0.67 = DR-grade)
+    # Temperature at which the spent top gas (H₂O + unreacted H₂) leaves the
+    # counter-current shaft. ~400-450 °C in H₂ shafts; the pinch analysis uses
+    # the same 450 °C for the DRI top-gas hot stream.
+    top_gas_temperature_C: float = 450.0
+    # True: DRI is charged hot to the EAF, which takes the credit for its
+    # sensible heat, so that heat is NOT also offered as recoverable waste heat.
+    # Until 2026-12-21 both happened (EAF −66 kWh/t and 50 % here).
+    hot_charge_to_eaf: bool = True
     lambda_h2: float = 1.20  # Excess H₂ factor (actual/stoichiometric).
                               # Industrial shaft furnaces recycle unreacted H₂, so net H₂
 
@@ -270,7 +278,10 @@ class DRIReactor:
         n_dot_oxide = mass_flows['n_oxide']
         Q_reaction_W = n_dot_oxide * self.ore['delta_h_j_per_mol_oxide']
 
-        # Sensible heat to heat reactants from ambient to reactor temp
+        # Sensible heat to bring the feeds from ambient to reactor temperature.
+        # REPORTED ONLY — it is how the heat is delivered (H₂ heater), not an
+        # extra load. Until 2026-12-21 it was added to the product sensible heat
+        # and the reaction heat, counting the same sensible heat twice.
         m_dot_H2 = mass_flows['h2_kg_s']
         m_dot_ore = mass_flows['ore_kg_s']
 
@@ -278,26 +289,34 @@ class DRIReactor:
         Q_preheat_ore_W = m_dot_ore * CP_IRON * (self.T_K - T_ambient_K)  # Approximate with Fe Cp
         Q_preheat_total_W = Q_preheat_H2_W + Q_preheat_ore_W
 
-        # Sensible heat in products (DRI and H₂O vapor)
+        # Outer energy balance on the shaft, feeds entering at ambient:
+        #   external heat = reaction heat (H₂O as vapour, ore table basis)
+        #                 + sensible heat of DRI leaving the reduction zone
+        #                 + sensible heat of the top gas leaving the shaft.
+        # In a counter-current shaft the hot gas heats the descending ore, so the
+        # top gas leaves at ~450 °C, not reactor temperature; it carries the
+        # product steam AND the unreacted (excess) H₂. Steam uses the vapour
+        # heat capacity — CP_H2O (4,180) is liquid water and doubled this term.
+        T_top_K = celsius_to_kelvin(self.config.top_gas_temperature_C)
         m_dot_dri = mass_flows['dri_kg_s']
         m_dot_H2O = mass_flows['h2o_kg_s']
+        lam = max(self.config.lambda_h2, 1.0)
+        m_dot_H2_excess = m_dot_H2 * (1.0 - 1.0 / lam)
 
         Q_product_dri_W = m_dot_dri * CP_IRON * (self.T_K - T_ambient_K)
-        Q_product_H2O_W = m_dot_H2O * CP_H2O * (self.T_K - T_ambient_K)
-        Q_product_total_W = Q_product_dri_W + Q_product_H2O_W
+        Q_product_H2O_W = m_dot_H2O * CP_STEAM * (T_top_K - T_ambient_K)
+        Q_topgas_H2_W = m_dot_H2_excess * CP_H2 * (T_top_K - T_ambient_K)
+        Q_product_total_W = Q_product_dri_W + Q_product_H2O_W + Q_topgas_H2_W
 
-        # Net external heat required (positive = must supply, negative = surplus)
-        # All three terms REQUIRE heat supply:
-        #   - preheat: sensible heat to bring feeds from ambient to reactor T
-        #   - product: sensible heat carried away by hot DRI + steam leaving at 900°C
-        #   - reaction: endothermic reduction absorbs heat (DRI_DELTA_H > 0)
-        # Waste heat from hot products can be recovered separately.
-        Q_net_W = Q_preheat_total_W + Q_product_total_W + Q_reaction_W
+        # Net external heat required (all terms are heat that must be supplied).
+        Q_net_W = Q_reaction_W + Q_product_total_W
 
-        # Waste heat recoverable from hot products leaving at 900°C:
-        #   - 50% of hot DRI sensible heat (via hot-charge to EAF or HX)
-        #   - H₂O vapour sensible heat (via steam preheater)
-        Q_waste_heat_W = Q_product_dri_W * 0.5 + Q_product_H2O_W * 0.3
+        # Waste heat recoverable from the products:
+        #   - hot DRI sensible heat: 0 if hot-charged (the EAF uses it and books
+        #     the credit); otherwise 50 % via a DRI cooler / heat exchanger
+        #   - 30% of the top-gas steam sensible heat (steam preheater)
+        _dri_recovery = 0.0 if self.config.hot_charge_to_eaf else 0.5
+        Q_waste_heat_W = Q_product_dri_W * _dri_recovery + Q_product_H2O_W * 0.3
 
         return {
             'reaction_heat_kW': Q_reaction_W / 1000,  # kW
@@ -305,6 +324,7 @@ class DRIReactor:
             'preheat_ore_kW': Q_preheat_ore_W / 1000,
             'preheat_total_kW': Q_preheat_total_W / 1000,
             'product_heat_kW': Q_product_total_W / 1000,
+            'topgas_h2_heat_kW': Q_topgas_H2_W / 1000,
             'net_heat_kW': Q_net_W / 1000,
             'waste_heat_available_kW': Q_waste_heat_W / 1000,
             'temperatures': {

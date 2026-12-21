@@ -36,7 +36,7 @@ def _page1_lcoh(cfg_kwargs=None):
     no_credit = (
         allin * 1e6 * crf / h2
         + e["ng_cost_usd_m_yr"] * 1e6 / h2
-        + e["fixed_om_usd_m_yr"] * 1e6 * (allin / e["total_capex_usd_m"]) / h2
+        + e["fixed_om_mp_reactor_usd_m_yr"] * 1e6 / h2
         + e["catalyst_cost_usd_m_yr"] * 1e6 / h2
         + e["mp_elec_cost_usd_m_yr"] * 1e6 / h2
     )

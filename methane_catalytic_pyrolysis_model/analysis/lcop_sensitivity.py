@@ -102,8 +102,10 @@ def _compute_lcop_plant_by_plant(
 
     h2_kg_yr = mf["h2_for_dri_tpy"] * 1_000
 
-    # Capital recovery factor from sampled discount rate (20-year project life)
-    crf = discount_rate * (1 + discount_rate) ** 20 / ((1 + discount_rate) ** 20 - 1)
+    # Capital recovery factor from the sampled discount rate over the model's
+    # project life (was hard-coded to 20 years until 2026-12-21).
+    n = result.get("config", {}).get("project_life_years", 25)
+    crf = discount_rate * (1 + discount_rate) ** n / ((1 + discount_rate) ** n - 1)
 
     # Annualised CAPEX — everything except the MP reactor
     total_capex   = max(e["total_capex_usd_m"], 1.0)
@@ -112,7 +114,8 @@ def _compute_lcop_plant_by_plant(
 
     # O&M — pro-rata to non-MP CAPEX share
     mp_frac      = mp_capex / total_capex
-    non_mp_om    = e["fixed_om_usd_m_yr"] * 1e6 * (1.0 - mp_frac)
+    non_mp_om    = (e["fixed_om_usd_m_yr"]
+                    - e.get("fixed_om_mp_reactor_usd_m_yr", e["fixed_om_usd_m_yr"] * mp_frac)) * 1e6
 
     # EAF carbon injection sourced from graphite co-product at commodity price
     eaf_carbon_cost = ga.get("eaf_carbon_tpy", 0.0) * graphite_commodity_price

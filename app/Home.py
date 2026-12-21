@@ -18,6 +18,7 @@ from app.utils.theme import inject_theme, PROCESS_FLOW_HTML
 from app.utils.sidebar import (reactor_type_indicator, steel_scale_slider,
                                iron_ore_type_select, HEATING_MODE_LABELS)
 from app.utils.energy_flow import energy_flow_figure
+from app.utils.defaults import DEFAULTS as _D
 
 # ── Page config ──────────────────────────────────────────────────────────────
 st.set_page_config(
@@ -92,11 +93,10 @@ with st.sidebar:
     st.header("Base-Case Settings")
     inc_cc = st.toggle(
         "Include carbon credits", value=False,
-        help="Off = no government scheme assumed. Toggle on to apply a carbon "
-             "price to the avoided emissions vs the BF-BOF baseline.",
+        help="Safeguard Mechanism credits (SMCs): Scope 1 below the default steel baseline (primary iron 2.08 + ferrous feed 0.098 t CO₂e/t), declining to zero by 2050, levelised over the project life. Off = no policy revenue.",
     )
     cc_price = st.slider(
-        "Carbon credit price ($/t CO₂)", 0, 200, 30, 5,
+        "Safeguard credit price (A$/t CO₂e)", 0, 200, int(_D.carbon_credit_usd_per_t), 1,
         disabled=not inc_cc,
     )
     st.divider()
@@ -144,7 +144,7 @@ with st.sidebar:
     st.divider()
     st.subheader("Key Inputs")
     ng_price = st.slider(
-        "Natural gas price ($/GJ)", 2.0, 20.0, 6.5, 0.5,
+        "Natural gas price ($/GJ)", 2.0, 20.0, float(_D.ng_price_usd_per_gj), 0.5,
         help="Wellhead / city-gate price of methane feedstock. "
              "The largest single LCOH cost driver.",
     )
@@ -159,7 +159,7 @@ with st.sidebar:
              "Higher → lower MP electricity OPEX and lower Scope-2 emissions.",
     ) / 100
     re_capex = st.slider(
-        "Renewable CAPEX ($/W)", 0.8, 2.5, 1.5, 0.1,
+        "Renewable CAPEX ($/W)", 0.8, 3.0, float(_D.capex_renewable_usd_m_per_mw), 0.1,
         help="Blended solar+wind installed cost. Drives the levelised RE cost "
              "component of MP electricity.",
     )
@@ -193,12 +193,13 @@ gp = r["green_premium"]
 gr = r["graphite_revenue"]
 
 # ── LCOH build-up (same logic as the Methane Pyrolysis page so KPIs agree) ──
-crf = 0.08 * (1.08 ** 20) / ((1.08 ** 20) - 1)
-h2_kg_yr = mf["h2_production_kg_per_h"] * 8000
-_mp_capex = e["capex_mp_reactor_usd_m"] * 1e6 * crf / h2_kg_yr
+_cfg_r = r["config"]
+_d, _n = _cfg_r["discount_rate"], _cfg_r["project_life_years"]
+crf = _d * (1 + _d) ** _n / ((1 + _d) ** _n - 1) if _d > 0 else 1.0 / _n
+h2_kg_yr = mf["h2_production_kg_per_h"] * _cfg_r.get("operating_hours", 8000)
+_mp_capex = e.get("capex_mp_reactor_all_in_usd_m", e["capex_mp_reactor_usd_m"]) * 1e6 * crf / h2_kg_yr
 _mp_ng    = e["ng_cost_usd_m_yr"] * 1e6 / h2_kg_yr
-_mp_om    = (e["fixed_om_usd_m_yr"] * 1e6
-             * (e["capex_mp_reactor_usd_m"] / e["total_capex_usd_m"])) / h2_kg_yr
+_mp_om    = e["fixed_om_mp_reactor_usd_m_yr"] * 1e6 / h2_kg_yr
 _mp_cat   = e.get("catalyst_cost_usd_m_yr", 0.0) * 1e6 / h2_kg_yr
 _mp_elec  = e.get("mp_elec_cost_usd_m_yr",  0.0) * 1e6 / h2_kg_yr
 _g_credit = gr["total_usd_m_yr"] * 1e6 / h2_kg_yr     # blended price
@@ -211,8 +212,10 @@ lcoh_after_all = max(0.0, lcoh_blended  - _cc_per_kg)
 st.subheader("Base-Case Key Performance Indicators")
 
 st.markdown(
-    f"The base case assumes a **{steel_tpy/1000:,.0f} kt/yr** steel plant, \\$6.5/GJ natural gas, 80% renewable "
-    "electricity with a blended cost of \\$80/MWh and renewable CAPEX of \\$1.5M/MW (solar + wind mix). "
+    f"The base case assumes a **{steel_tpy/1000:,.0f} kt/yr** steel plant, \\${_D.ng_price_usd_per_gj:.1f}/GJ natural gas "
+    "(large-industrial long-term contract, east coast), 80% renewable "
+    f"electricity with a blended cost of \\$80/MWh and renewable CAPEX of \\${_D.capex_renewable_usd_m_per_mw:.1f}M/MW "
+    "(CSIRO GenCost solar + wind blend). "
     "Adjust the sliders in the sidebar to see how the KPIs change with different assumptions — "
     "**plant scale now drives unit CAPEX** via a 0.65 power law on process plant.\n"
 )
@@ -587,7 +590,7 @@ with col_b:
         "Iron Ore (DR-grade, DRI feed)":     -e["iron_ore_cost_usd_m_yr"],
         "Iron-ore Catalyst":  -e.get("catalyst_cost_usd_m_yr", 0.0),
         "Electricity (grid top-up)":         -e["elec_cost_usd_m_yr"],
-        f"Fixed O&M ({r['config'].get('fixed_om_fraction', 0.02) * 100:.0f}% CAPEX)": -e["fixed_om_usd_m_yr"],
+        f"Fixed O&M (blended {r['config'].get('fixed_om_fraction', 0.02) * 100:.1f}% CAPEX)": -e["fixed_om_usd_m_yr"],
         "EAF carbon (own graphite)":         -e["eaf_carbon_cost_usd_m_yr"],
         "DRI & EAF consumables":             -e["steel_consumables_usd_m_yr"],
         "Labour (steel plant)":              -e["labour_usd_m_yr"],

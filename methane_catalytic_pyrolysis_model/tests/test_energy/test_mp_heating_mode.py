@@ -255,8 +255,20 @@ def test_dri_eaf_benchmark_does_not_touch_carbon_credits():
 
 
 def test_dirty_grid_without_renewables_loses_to_dri_eaf():
-    """The route uses ~5x the electricity of conventional DRI-EAF. With no
-    renewables on a 700 kg/MWh grid it emits more than the DRI-EAF average —
-    the dashboard must be able to show a negative saving, not clip it."""
-    gi = _run(renewable_fraction=0.0, grid_emissions_kg_co2_per_mwh=700.0)["goods_impact"]
+    """The route is electricity-intensive. With no renewables on a coal-heavy
+    grid it emits more than the DRI-EAF average — the dashboard must be able to
+    show a negative saving, not clip it. Crossover is ~950 kg/MWh since the
+    2026-12-21 DRI heat fix (was ~620); 1,200 is brown-coal territory."""
+    gi = _run(renewable_fraction=0.0, grid_emissions_kg_co2_per_mwh=1_200.0)["goods_impact"]
     assert gi["co2_avoided_vs_dri_eaf_kg_per_t_steel"] < 0
+
+
+
+def test_cradle_to_gate_includes_upstream_gas(induction):
+    em = induction["emissions"]
+    assert em["cradle_to_gate_kg_co2_per_t_steel"] == pytest.approx(
+        em["emissions_intensity_kg_co2_per_t_steel"]
+        + em["pellet_upstream_kg_co2_per_t_steel"]
+        + em["ng_upstream_kg_co2_per_t_steel"], rel=1e-9
+    )
+    assert em["ng_upstream_kg_co2_per_t_steel"] > 0

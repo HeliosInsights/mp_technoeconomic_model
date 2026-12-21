@@ -19,7 +19,7 @@ from methane_catalytic_pyrolysis_model.integration.system_controller import (
 # Increment this whenever the model code changes significantly, to bust stale
 # Streamlit cache entries (cache_data only hashes this function's source code,
 # not transitive imports like system_controller.py or catalyst.py).
-_MODEL_VERSION = 46  # DRI-EAF CO2 benchmark (45: worldsteel BF-BOF; 44: goods CO2; 43: heating mode)
+_MODEL_VERSION = 50  # second-batch cost inputs (life 25, O&M by unit, EAF 550, NLR exponents/labour, Safeguard SMCs, steel A$745+premium)
 
 # Session-state key for the reactor heating mode chosen on the Home page.
 HEATING_MODE_KEY = 'mp_heating_mode'

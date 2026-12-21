@@ -27,13 +27,22 @@ from methane_catalytic_pyrolysis_model.integration.system_controller import (
 )
 
 
+# These tests check DCF MECHANICS (NPV falls as the discount rate rises; IRR does
+# not depend on it; payback reads off the cash-flow series). Those properties
+# hold only for a project with positive operating cash flow. Since the sourced
+# cost inputs of 2026-12-21 the base case loses money at the default (unsourced)
+# A$700/t steel price, so the mechanics are tested on an explicitly profitable
+# configuration instead. Base-case profitability is a result, not a contract.
+PROFITABLE = dict(steel_price_usd_per_t=1_500.0)
+
+
 # ── Bug 1: discount rate must reach the DCF ──────────────────────────────────
 
 @pytest.fixture(scope="module")
 def runs():
     return {
         rate: IntegratedSystemController(
-            IntegratedSystemConfig(discount_rate=rate)
+            IntegratedSystemConfig(discount_rate=rate, **PROFITABLE)
         ).run()
         for rate in (0.05, 0.08, 0.12)
     }
@@ -45,7 +54,11 @@ def test_config_exports_the_financial_basis(runs):
     for key in ("discount_rate", "project_life_years", "fixed_om_fraction"):
         assert key in cfg_out, f"result['config'] is missing {key!r}"
     assert cfg_out["discount_rate"] == pytest.approx(0.08)
-    assert cfg_out["fixed_om_fraction"] == pytest.approx(FIXED_OM_FRACTION)
+    # Blended since 2026-12-21: pyrolysis 3 %, steel and TES 2 %, renewables
+    # GenCost per kW (~0.8 %). The steel rate is still FIXED_OM_FRACTION.
+    assert cfg_out["fixed_om_fraction_steel"] == pytest.approx(FIXED_OM_FRACTION)
+    assert cfg_out["fixed_om_fraction_mp"] == pytest.approx(0.03)
+    assert 0.01 < cfg_out["fixed_om_fraction"] < 0.03
 
 
 def test_npv_responds_to_discount_rate(runs):
@@ -179,7 +192,7 @@ def test_discounted_payback_is_never_shorter_than_undiscounted():
 
 def test_reported_payback_matches_the_published_cashflow_series():
     """Payback must be derivable from the same series shown in the S-curve."""
-    e = IntegratedSystemController(IntegratedSystemConfig()).run()["economics"]
+    e = IntegratedSystemController(IntegratedSystemConfig(**PROFITABLE)).run()["economics"]
     fcf = np.array(e["dcf_free_cf_usd_m"])
     years = np.array(e["dcf_years"])
     cum = np.cumsum(fcf)
@@ -196,6 +209,27 @@ def test_fixed_om_matches_the_exported_fraction():
     r = IntegratedSystemController(IntegratedSystemConfig()).run()
     implied = e["fixed_om_usd_m_yr"] / e["total_capex_usd_m"]
     assert implied == pytest.approx(r["config"]["fixed_om_fraction"], rel=1e-9)
+
+
+def test_fixed_om_units_sum_to_total_and_use_their_own_rates():
+    """Per-unit O&M (2026-12-21) must add up, and each unit must carry its
+    own rate on its all-in CAPEX; renewables are GenCost A$/kW/yr."""
+    r = IntegratedSystemController(IntegratedSystemConfig(steel_tpy=1_200_000)).run()
+    e, c = r["economics"], r["config"]
+    units = ("mp_reactor", "dri", "eaf", "tes", "renewable")
+    assert sum(e[f"fixed_om_{u}_usd_m_yr"] for u in units) == pytest.approx(
+        e["fixed_om_usd_m_yr"], rel=1e-12)
+    uplift = e["total_capex_usd_m"] / e["capex_direct_usd_m"]
+    assert e["fixed_om_mp_reactor_usd_m_yr"] == pytest.approx(
+        (e["capex_mp_reactor_usd_m"] - e["capex_licence_usd_m"]) * uplift
+        * c["fixed_om_fraction_mp"], rel=1e-12)
+    assert e["fixed_om_eaf_usd_m_yr"] == pytest.approx(
+        e["capex_eaf_usd_m"] * uplift * c["fixed_om_fraction_steel"], rel=1e-12)
+    re_mw = r["renewable_metrics"].get("renewable_mw_needed") if "renewable_metrics" in r else None
+    if re_mw:
+        assert e["fixed_om_renewable_usd_m_yr"] == pytest.approx(
+            re_mw * 1000 * c["renewable_fixed_om_aud_per_kw_yr"] / 1e6, rel=1e-9)
+    assert c["renewable_fixed_om_aud_per_kw_yr"] == pytest.approx(0.66 * 12 + 0.34 * 29)
 
 
 # ── Capital indirects (EPCM + contingency), added 2026-07-29 ─────────────────
@@ -309,9 +343,40 @@ def test_lcoh_responds_to_the_discount_rate():
 
 def test_every_headline_metric_shares_one_cost_of_capital():
     """LCOP, LCOH and NPV must all move together when capital gets dearer."""
-    lo = IntegratedSystemController(IntegratedSystemConfig(discount_rate=0.05)).run()["economics"]
-    hi = IntegratedSystemController(IntegratedSystemConfig(discount_rate=0.12)).run()["economics"]
+    lo = IntegratedSystemController(IntegratedSystemConfig(discount_rate=0.05, **PROFITABLE)).run()["economics"]
+    hi = IntegratedSystemController(IntegratedSystemConfig(discount_rate=0.12, **PROFITABLE)).run()["economics"]
     assert hi["LCOP_steel_usd_per_t"] > lo["LCOP_steel_usd_per_t"]
     assert hi["lcoh_no_credit_usd_per_kg"] > lo["lcoh_no_credit_usd_per_kg"]
     assert hi["lcoh_commodity_usd_per_kg"] > lo["lcoh_commodity_usd_per_kg"]
     assert hi["npv_usd_m"] < lo["npv_usd_m"]
+
+
+# ── IRR solver (replaced 2026-12-21) ─────────────────────────────────────────
+# The old Newton-Raphson diverged on weak projects and returned its last
+# iterate — 9.4e13 % for the 1.2 Mt base case on sourced inputs.
+
+def _irr(cfs):
+    return CashflowAnalysis._irr_calculation(None, cfs)
+
+
+def test_irr_textbook_cases():
+    assert _irr([-100.0, 110.0]) == pytest.approx(0.10, abs=1e-9)
+    assert _irr([-100.0, 0.0, 121.0]) == pytest.approx(0.10, abs=1e-9)
+
+
+def test_irr_can_be_negative():
+    # Recovers only 90 of 100 over two years: IRR is negative, not garbage.
+    r = _irr([-100.0, 45.0, 45.0])
+    assert -0.99 < r < 0.0
+    assert sum(cf / (1 + r) ** t for t, cf in enumerate([-100.0, 45.0, 45.0])) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_irr_is_nan_without_a_sign_change():
+    assert np.isnan(_irr([-100.0, -10.0, -5.0]))
+    assert np.isnan(_irr([100.0, 10.0]))
+
+
+def test_base_case_irr_is_either_none_or_a_real_rate():
+    e = IntegratedSystemController(IntegratedSystemConfig(steel_tpy=1_200_000)).run()["economics"]
+    irr = e["irr_pct"]
+    assert irr is None or -99.0 < irr < 1_000.0, f"implausible IRR {irr}"

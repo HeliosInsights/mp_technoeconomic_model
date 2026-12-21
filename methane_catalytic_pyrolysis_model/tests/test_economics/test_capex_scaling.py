@@ -14,6 +14,8 @@ Anchors for n = 0.65 (see literature_sources.yaml → capex_scale_exponent):
 
 import pytest
 
+from methane_catalytic_pyrolysis_model.constants.economic import USD_PER_AUD
+
 from methane_catalytic_pyrolysis_model.constants.economic import (
     CAPEX_SCALE_EXPONENT,
     CAPEX_SCALE_REFERENCE_STEEL_TPY,
@@ -79,9 +81,10 @@ def test_modular_technologies_scale_only_weakly():
         rate[label] = (r["economics"]["capex_renewable_usd_m"]
                        / r["energy_flows"]["renewable_mw_needed"])
     # At the reference scale the rate is exactly the config knob, by construction.
-    assert rate["small"] == pytest.approx(1.5, rel=1e-9)
-    # At 16x it follows the power law: 1.5 * 16^(0.90-1) = 0.758 * 1.5.
-    assert rate["big"] == pytest.approx(1.5 * 16.0 ** (0.90 - 1.0), rel=1e-6)
+    knob = IntegratedSystemConfig().capex_renewable_usd_m_per_mw
+    assert rate["small"] == pytest.approx(knob, rel=1e-9)
+    # At 16x it follows the power law: knob * 16^(0.90-1) = 0.758 * knob.
+    assert rate["big"] == pytest.approx(knob * 16.0 ** (0.90 - 1.0), rel=1e-6)
     # ~24% off $/MW over 16x — a balance-of-plant saving, not a step change.
     # Banded so a future exponent cannot quietly claim far more: 0.85 gives 34%,
     # and process-plant 0.65 would give 62%.
@@ -102,36 +105,50 @@ def test_scaling_can_be_disabled_exactly():
     )
 
 
-def test_reconciles_with_the_danieli_eaf_contract():
-    """Our EAF rate, scaled to 1.6 Mt, must land near a signed contract price.
+def test_eaf_capex_sits_in_the_whyalla_aip_band():
+    """Our EAF rate, scaled to 1.6 Mt, must land inside the published band.
 
-    Danieli/Liberty Whyalla: A$485-500M for 1.5-1.6 Mtpa = US$200-206/t.
-    Conservatism is expected and wanted, but not a multiple.
+    Re-anchored 2026-12-21. The earlier anchor, "Danieli/Liberty A$485-500M",
+    traces to an AI-generated document (COMMERCIAL_COST_EVIDENCE.md). The
+    published figure is the Whyalla AIP estimate of A$500M-1bn for the EAF and
+    ancillaries (2024), i.e. ~A$310-670/t·yr at 1.5-1.6 Mtpa. NLR gives US$251/t·yr
+    at 1.2 Mt (2022 USD) ≈ A$360 at 0.70.
+
+    Compared all-in (direct × contingency/owner's uplift) since 2026-12-21: the
+    AIP figure is a project capital estimate including ancillaries and power
+    connection, not a battery-limits price. With NLR's n = 0.46 the direct rate
+    at 1.6 Mt is ~A$308; all-in ~A$375.
     """
     e = IntegratedSystemController(
         IntegratedSystemConfig(steel_tpy=1_600_000)
     ).run()["economics"]
-    eaf_per_t = e["capex_eaf_usd_m"] * 1e6 / 1_600_000
-    assert 200 <= eaf_per_t <= 280, (
-        f"EAF at ${eaf_per_t:.0f}/t is outside a defensible band around the "
-        f"$203/t Danieli contract"
+    uplift = e["total_capex_usd_m"] / e["capex_direct_usd_m"]
+    eaf_per_t = e["capex_eaf_usd_m"] * uplift * 1e6 / 1_600_000
+    assert 310 <= eaf_per_t <= 670, (
+        f"EAF at A${eaf_per_t:.0f}/t·yr is outside the Whyalla AIP band "
+        f"(A$500M-1bn for 1.5-1.6 Mtpa)"
     )
 
 
 def test_bfbof_benchmark_is_the_australian_figure():
-    """A global/US-weighted $450/t understated the benchmark by $86/t."""
-    assert PRICE_BFBOF_STEEL_USD_PER_TONNE == 536
+    """A global/US-weighted $450/t understated the benchmark by $86/t.
+    The GEI US$536/t is converted to A$ at USD_PER_AUD (since 2026-12-21)."""
+    assert PRICE_BFBOF_STEEL_USD_PER_TONNE == pytest.approx(536 / USD_PER_AUD, rel=1e-12)
 
 
-def test_whyalla_scale_premium_is_plausible():
-    """At Whyalla scale the green premium must be a credible number.
+def test_whyalla_scale_lcop_is_inside_the_published_h2_dri_eaf_range():
+    """At Whyalla scale LCOP must sit inside published H2-DRI-EAF costs.
 
-    A $300+/t premium is incompatible with the route being a live finalist in a
-    government-backed sale; Transition Asia puts Australian H2-DRI-EAF within
-    ~$0-40/t of BF-BOF at comparable H2 prices.
+    Re-anchored 2026-12-21 on sourced inputs. The old test required a premium
+    under $150/t over a USD benchmark read as AUD — a currency artefact
+    (COMMERCIAL_COST_EVIDENCE.md). Published H2-DRI-EAF LCOP is US$516-950/t;
+    converted, A$737-1,357/t.
     """
     e = IntegratedSystemController(
         IntegratedSystemConfig(steel_tpy=1_600_000)
     ).run()["economics"]
-    premium = e["LCOP_steel_usd_per_t"] - PRICE_BFBOF_STEEL_USD_PER_TONNE
-    assert premium < 150, f"green premium ${premium:.0f}/t is implausibly wide"
+    lo, hi = 516 / USD_PER_AUD, 950 / USD_PER_AUD
+    assert lo <= e["LCOP_steel_usd_per_t"] <= hi, (
+        f"LCOP A${e['LCOP_steel_usd_per_t']:.0f}/t is outside the published "
+        f"H2-DRI-EAF range A${lo:.0f}-{hi:.0f}/t"
+    )

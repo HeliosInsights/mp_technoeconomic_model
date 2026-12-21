@@ -25,6 +25,7 @@ from methane_catalytic_pyrolysis_model.core.catalyst import CatalystProperties, 
 from methane_catalytic_pyrolysis_model.economics import LCOH, GraphiteLedger, FinancialParameters
 from methane_catalytic_pyrolysis_model.constants.process import MP_CH4_PER_KG_H2, MP_C_PER_KG_H2
 from methane_catalytic_pyrolysis_model.constants.physical import MW_CH4, MW_CO2, MW_H2, R,H2_HHV_MJ_PER_KG,CH4_HHV_MJ_PER_KG,H2_HHV_MWH_PER_KG
+from methane_catalytic_pyrolysis_model.constants.economic import NG_PRICE_SA_AUD_PER_GJ
 
 @dataclass
 class MethanePyrolysisPlantConfig:
@@ -111,7 +112,7 @@ class MethanePyrolysisPlantConfig:
 
     # Market prices — Australian base case, aligned with IntegratedSystemConfig defaults.
     # Override per region: US Henry Hub ng=$3.5/GJ; European grid ~220 g CO2/MWh.
-    ng_price_usd_per_gj: float = 6.5                # A$/GJ — Australian contracted long-term (model currency is AUD)
+    ng_price_usd_per_gj: float = NG_PRICE_SA_AUD_PER_GJ  # A$/GJ — large-industrial long-term contract, SA base (constants/economic.py)
     electricity_price_usd_per_mwh: float = 80.0     # Australian grid average
     fe_ore_price_usd_per_kg: float = 0.20           # Low grade catalyst ore (~$200/t low-grade)
     graphite_price_usd_per_kg: float = 0.30         # $300/t commodity baseline

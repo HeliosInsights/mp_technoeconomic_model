@@ -399,7 +399,7 @@ fig_lcop.add_trace(go.Scatter(
 # Mark BF-BOF baseline
 fig_lcop.add_hline(
     y=PRICE_BFBOF_STEEL_USD_PER_TONNE, line_dash="dash", line_color="#B71C1C",
-    annotation_text=f"BF-BOF baseline ${PRICE_BFBOF_STEEL_USD_PER_TONNE}/t (Australia)",
+    annotation_text=f"BF-BOF baseline A${PRICE_BFBOF_STEEL_USD_PER_TONNE:,.0f}/t (Australia, GEI US$536 converted)",
     annotation_position="top left",
     annotation_font_color="#B71C1C",
 )

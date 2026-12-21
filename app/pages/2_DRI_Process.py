@@ -18,6 +18,7 @@ from app.utils.theme import inject_theme
 from app.utils.model_runner import run_model, chart_layout
 from app.utils.sidebar import (reactor_type_indicator, steel_scale_slider,
                                iron_ore_type_select)
+from app.utils.defaults import DEFAULTS as _D
 from methane_catalytic_pyrolysis_model.constants.process import (
     IRON_ORE_TYPES, max_fe_fraction,
 )
@@ -63,7 +64,7 @@ with st.sidebar:
             "comfortable for Fe₃O₄ but essentially impossible as hematite."
         ),
     ) / 100
-    ore_price = st.slider("Iron ore price ($/t)", 80, 250, 175, 5)
+    ore_price = st.slider("Iron ore price ($/t)", 80, 350, int(_D.iron_ore_usd_per_t / 5) * 5, 5)
     _rtype = reactor_type_indicator()
 
 r   = run_model(steel_tpy=steel_tpy,
@@ -265,7 +266,7 @@ fig_sens.add_trace(go.Scatter(
 # Benchmark comes from the model constant (Australian BF-BOF), not a literal.
 fig_sens.add_hline(
     y=PRICE_BFBOF_STEEL_USD_PER_TONNE, line_dash="dash", line_color="#555555",
-    annotation_text=f"BF-BOF baseline ${PRICE_BFBOF_STEEL_USD_PER_TONNE}/t (Australia)",
+    annotation_text=f"BF-BOF baseline A${PRICE_BFBOF_STEEL_USD_PER_TONNE:,.0f}/t (Australia, GEI US$536 converted)",
     annotation_position="bottom right",
 )
 fig_sens.add_vline(x=ore_price, line_dash="dot", line_color="#E67E22",
