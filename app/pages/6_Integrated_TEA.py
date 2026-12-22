@@ -273,110 +273,123 @@ with col_r:
 
     st.plotly_chart(fig_wf, width="stretch")
 
-# ── Levers to close the gap ───────────────────────────────────────────────────
-st.subheader("Levers to Close the Green Premium")
+# ── Break-even price and the levers that move it ─────────────────────────────
+# Rebuilt 2026-12-21. The case is presented as a break-even price with its
+# levers (STEEL_PRICE_EVIDENCE_2026-12.md), not as an NPV at an assumed price.
+# The old chart started from a stale base (4 % O&M, A$6.5 gas, A$175 ore) and
+# showed levers one at a time; this one is cumulative from the live defaults,
+# computed by analysis/breakeven.py.
+from methane_catalytic_pyrolysis_model.analysis.breakeven import (
+    breakeven_prices, lever_waterfall, downside_risks, MP_SPECIFIC,
+)
 
-def run_lcop_lever(**kwargs):
-    """Run the model with overrides and return LCOP_steel adjusted for the
-    given O&M rate (defaults to the model's 4%). All lever values use the same
-    metric and the same default base config — so deltas are comparable."""
-    om_rate = kwargs.pop("om_rate", 0.04)
-    kwargs['mp_reactor_type'] = _rtype
-    kwargs.setdefault('steel_tpy', _steel_tpy)   # levers share the base-case scale
-    kwargs.setdefault('ore_type', _ore_type)
-    res = run_model(**kwargs)
-    ec  = res["economics"]
-    om_adj = ec["total_capex_usd_m"] * 1e6 * (0.04 - om_rate) / res["config"]["steel_tpy"]
-    return ec["LCOP_steel_usd_per_t"] - om_adj
+st.subheader("Break-even Steel Price and the Levers that Move It")
 
-# Base anchor: same metric as the levers (LCOP_steel at default config, om=4%)
-base_lcop = run_lcop_lever()
+_be_kw = dict(steel_tpy=_steel_tpy, ore_type=_ore_type, mp_reactor_type=_rtype,
+              include_carbon_credit=False, carbon_credit_usd_per_t=cc_price)
+_be = breakeven_prices(_be_kw, runner=run_model)
 
-# The scale lever steps up from wherever the slider sits. Before 2026-07-29 CAPEX
-# was applied linearly so this lever contributed exactly zero — it now moves LCOP
-# via the 0.65 power law on process plant.
-_SCALE_UP = max(_steel_tpy * 5, 500_000)
+b1, b2, b3, b4 = st.columns(4)
+b1.metric("Break-even price (LCOP)", f"A${_be['lcop']:,.0f}/t",
+          help="Real, pre-tax levelised cost at the model discount rate, excluding "
+               "Safeguard credits — the price the plant must realise to earn its cost of capital.")
+b2.metric("Billet import parity", f"A${_be['billet_price']:,.0f}/t",
+          delta=f"{_be['billet_price'] - _be['lcop']:+,.0f} vs break-even",
+          delta_color="normal" if _be['billet_price'] >= _be['lcop'] else "inverse")
+b3.metric("Premium needed over billet", f"A${max(_be['premium_needed_over_billet'], 0):,.0f}/t",
+          delta=f"model assumes A${_be['green_premium']:,.0f}",
+          delta_color="off")
+_smc = _be["smc_price_to_break_even_at_billet"]
+b4.metric("Safeguard price to close it alone",
+          f"A${_smc:,.0f}/t CO₂e" if _smc is not None else "n/a",
+          delta="above A$87.72 ceiling" if (_smc or 0) > 87.72 else "within ceiling",
+          delta_color="inverse" if (_smc or 0) > 87.72 else "normal",
+          help="SMC price at which levelised Safeguard credits alone close the gap to the "
+               "billet price with no green premium. The cost containment price (2026-27) is A$87.72.")
+if _be["dcf_breakeven"] is not None:
+    st.caption(
+        f"After-tax DCF break-even (NPV = 0): **A${_be['dcf_breakeven']:,.0f}/t** realised price. "
+        "The DCF escalates at 2 %/yr, taxes at 30 % and counts its 2 construction years inside "
+        "the project life, so it is not on the LCOP basis (review item 3, open); shown for reference."
+    )
 
-levers = [
-    (f"Base case\n{_steel_tpy/1000:,.0f}kt  $6.5/GJ  $175/t ore",
-     base_lcop, "#B0B0B0"),
-    ("O&M rate\n4% → 2.5%",
-     run_lcop_lever(om_rate=0.025), "#5B8DB8"),
-    ("Natural gas\n$6.5 → $6/GJ",
-     run_lcop_lever(ng_price_usd_per_gj=6.0), "#5B8DB8"),
-    ("Iron ore\n$175 → $130/t",
-     run_lcop_lever(iron_ore_usd_per_t=130.0), "#5B8DB8"),
-    ("Carbon price\nadd $100/t CO₂",
-     run_lcop_lever(carbon_credit_usd_per_t=100.0,
-                    include_carbon_credit=True), "#5B8DB8"),
-    ("Graphite market\n30% battery-grade @ $1500/t",
-     run_lcop_lever(graphite_price_battery_usd_per_t=1500,
-                    graphite_battery_fraction=0.30,
-                    graphite_price_commodity_usd_per_t=500), "#5B8DB8"),
-    (f"All levers\n+ scale to {_SCALE_UP/1000:,.0f}kt",
-     run_lcop_lever(steel_tpy=_SCALE_UP,
-                    ng_price_usd_per_gj=6.0,
-                    iron_ore_usd_per_t=130.0,
-                    carbon_credit_usd_per_t=100.0,
-                    include_carbon_credit=True,
-                    graphite_price_battery_usd_per_t=1500,
-                    graphite_battery_fraction=0.30,
-                    graphite_price_commodity_usd_per_t=500,
-                    om_rate=0.025), "#1E8449"),
-]
+_scale_target = 1_600_000 if _steel_tpy < 1_600_000 else None
+_wf = lever_waterfall(_be_kw, runner=run_model, scale_to_tpy=_scale_target)
+_risks = downside_risks(_be_kw, runner=run_model)
 
-labels3 = [l[0].replace("\n", " ") for l in levers]
-lcops3  = [l[1] for l in levers]
-cols3   = [l[2] for l in levers]
-savings = [lcops3[0] - v for v in lcops3]   # +ve = lever cuts cost
-
-def _fmt_delta(s):
-    if   s > 0.5: return f"  (−${s:.0f})"
-    elif s < -0.5: return f"  (+${-s:.0f})"
-    else:         return ""
-
-fig_lev = go.Figure()
-fig_lev.add_vrect(x0=0, x1=BFBOF_TOTAL, fillcolor="#27AE60", opacity=0.08, layer="below")
-fig_lev.add_vline(x=BFBOF_TOTAL, line_dash="dash", line_color="#555", line_width=2,
-                  annotation_text=f"BF-BOF A${BFBOF_TOTAL:,.0f}/t",
-                  annotation_position="bottom right")
-fig_lev.add_trace(go.Bar(
-    x=lcops3,
-    y=labels3,
-    orientation="h",
-    marker_color=cols3,
-    text=[f"${v:.0f}/t" + (_fmt_delta(s) if i > 0 else "")
-          for i, (v, s) in enumerate(zip(lcops3, savings))],
-    textposition="outside",
+_SCOPE_COL = {
+    MP_SPECIFIC: "#1E8449",
+}
+_x = [r_["label"] for r_ in _wf] + ["After all levers"]
+_y = [_wf[0]["lcop"]] + [r_["delta"] for r_ in _wf[1:]] + [_wf[-1]["lcop"]]
+_measure = ["absolute"] + ["relative"] * (len(_wf) - 1) + ["total"]
+_text = [f"A${_wf[0]['lcop']:,.0f}"] + [f"{r_['delta']:+,.0f}" for r_ in _wf[1:]] + [f"A${_wf[-1]['lcop']:,.0f}"]
+fig_lev = go.Figure(go.Waterfall(
+    x=_x, y=_y, measure=_measure, text=_text, textposition="outside",
+    decreasing=dict(marker=dict(color="#5B8DB8")),
+    increasing=dict(marker=dict(color="#C0392B")),
+    totals=dict(marker=dict(color="#7F8C8D")),
+    connector=dict(line=dict(color="#BBBBBB", width=1)),
 ))
+for _val, _name, _col in [
+    (_be["billet_price"], "Billet import parity", "#555555"),
+    (_be["realised_price"], "Billet + green premium", "#1E8449"),
+    (_be["bfbof_benchmark"], "BF-BOF cost (GEI)", "#884EA0"),
+]:
+    fig_lev.add_hline(y=_val, line_dash="dash", line_color=_col, line_width=1.5,
+                      annotation_text=f"{_name} A${_val:,.0f}",
+                      annotation_position="top right", annotation_font=dict(size=10, color=_col))
+fig_lev.update_layout(**chart_layout(height=480))
 fig_lev.update_layout(
-    title="Lever scenarios — individual and combined impact on LCOP",
-    xaxis=dict(title="LCOP ($/t steel)", range=[0, 1100], tickprefix="$",
-               gridcolor="#EEEEEE", automargin=True, tickfont=dict(size=11)),
-    yaxis=dict(autorange="reversed", automargin=True, tickfont=dict(size=11)),
-    height=460,
-    paper_bgcolor="#F8F8F8",
-    plot_bgcolor="#F8F8F8",
+    title="Cumulative levers from the current base (LCOP, A$/t steel)",
+    yaxis=dict(title="A$/t steel", tickprefix="A$", gridcolor="#EEEEEE",
+               range=[min(r_["lcop"] for r_ in _wf) * 0.75, max(_wf[0]["lcop"], _be["realised_price"]) * 1.08]),
+    xaxis=dict(tickangle=-20, automargin=True),
     showlegend=False,
-    margin=dict(t=70, b=40, l=220, r=120),
-    font=dict(size=12),
-    annotations=[
-        dict(x=BFBOF_TOTAL * 0.5, y=-0.5, text="Competitive zone",
-             showarrow=False, font=dict(color="#1E8449", size=10), yref="paper")
-    ],
+    margin=dict(t=70, b=120, l=70, r=40),
 )
 st.plotly_chart(fig_lev, width="stretch")
 
-all_lcop = lcops3[-1]
-if all_lcop > BFBOF_TOTAL:
+import pandas as _pd
+st.markdown("**What each lever is and who else gets it**")
+st.dataframe(
+    _pd.DataFrame([
+        {"Lever": r_["label"], "Change in LCOP (A$/t)": round(r_["delta"]),
+         "Applies to": r_["scope"], "Basis": r_["source"]}
+        for r_ in _wf[1:]
+    ]),
+    hide_index=True, width="stretch",
+)
+_mp_only = sum(r_["delta"] for r_ in _wf[1:] if r_["scope"] == MP_SPECIFIC)
+st.caption(
+    f"Only the levers marked *{MP_SPECIFIC}* say anything about methane pyrolysis itself "
+    f"(together {_mp_only:+,.0f} A$/t). Ore, renewables and scale lower every DRI route "
+    "alike — see page 5 for the like-for-like route comparison. Own-ore at cash cost moves "
+    "the mining margin into the steel number, which the SA Green Iron Study advises against."
+)
+
+_gap_after = _wf[-1]["lcop"] - _be["billet_price"]
+if _gap_after > 0:
     st.warning(
-        f"**Remaining gap with all levers + 500kt scale: ${all_lcop - BFBOF_TOTAL:.0f}/t**  |  "
-        f"Closing it with a carbon price alone needs about "
-        f"\\${(all_lcop - BFBOF_TOTAL) / max(r['goods_impact'].get('co2_avoided_kg_per_t_steel', 0) / 1000, 1e-9):,.0f}/t CO₂ "
-        f"(gap ÷ {r['goods_impact'].get('co2_avoided_kg_per_t_steel', 0) / 1000:.2f} t CO₂ avoided per t steel)."
+        f"**With every lever, break-even is A${_wf[-1]['lcop']:,.0f}/t — still "
+        f"A${_gap_after:,.0f}/t above billet import parity.** The case then needs a green "
+        "premium or further policy."
     )
 else:
-    st.success(f"✅ **All levers scenario achieves ${all_lcop:.0f}/t — within the BF-BOF competitive zone.**")
+    st.success(
+        f"**With every lever, break-even is A${_wf[-1]['lcop']:,.0f}/t — "
+        f"A${-_gap_after:,.0f}/t below billet import parity**, with no green premium."
+    )
+
+st.markdown("**Downside risks** — each alone, against the base")
+st.dataframe(
+    _pd.DataFrame([
+        {"Risk": r_["label"], "LCOP (A$/t)": round(r_["lcop"]),
+         "Change (A$/t)": f"{r_['delta']:+,.0f}", "Applies to": r_["scope"], "Basis": r_["source"]}
+        for r_ in _risks
+    ]),
+    hide_index=True, width="stretch",
+)
 
 st.divider()
 
@@ -392,16 +405,16 @@ _co2_mod_kg = _gi_ab.get("model_kg_co2_per_t_steel", 0.0)
 _co2_abated_t = max(_gi_ab.get("co2_avoided_kg_per_t_steel", 0.0), 1e-9) / 1000
 abatement_cost = (GREEN_TOTAL - BFBOF_TOTAL) / _co2_abated_t
 _abatement_context = (
-    "below AU Safeguard Mechanism ($30–75)" if abatement_cost < 30
-    else "below EU ETS ($75/t)" if abatement_cost < 75
-    else "below IEA NZE 2030 target ($130/t)" if abatement_cost < 130
-    else "above IEA NZE 2030 target ($130/t) — carbon policy or scale needed"
+    "below the Safeguard credit market (~A$38)" if abatement_cost < 38
+    else "below the Safeguard ceiling (A$87.72)" if abatement_cost < 87.72
+    else "below IEA NZE 2030 (~A$200)" if abatement_cost < 200
+    else "above IEA NZE 2030 (~A$200) — carbon policy or scale needed"
 )
 st.metric(
     "Green premium abatement cost",
-    f"${abatement_cost:.0f} / tonne CO₂ avoided",
+    f"A${abatement_cost:,.0f} / t CO₂e avoided",
     delta=_abatement_context,
-    delta_color="normal" if abatement_cost < 130 else "inverse",
+    delta_color="normal" if abatement_cost < 87.72 else "inverse",
     help=(
         f"(A${GREEN_TOTAL:.0f} − A${BFBOF_TOTAL:,.0f}) ÷ "
         f"(({_co2_bf_kg:,.0f} − {_co2_mod_kg:,.0f}) kg CO₂/t ÷ 1000, worldsteel BF-BOF vs cradle-to-gate) "
@@ -409,19 +422,18 @@ st.metric(
     )
 )
 
-# Policy benchmark comparison
+# Policy benchmark comparison — A$, sourced (2026-12-21; was unsourced USD).
 _benchmarks = [
-    ("AU Safeguard Mechanism",  30,  "#AAB7B8"),
-    ("EU ETS (current)",        75,  "#884EA0"),
-    ("IEA NZE 2030 target",    130,  "#27AE60"),
-    ("Net-zero scenario",       150,  "#C0392B"),
+    ("Safeguard credit, market (2026)",      38.0,  "#AAB7B8"),
+    ("Safeguard cost containment (2026-27)", 87.72, "#884EA0"),
+    ("IEA NZE 2030, advanced economies",     140 / 0.70, "#27AE60"),
 ]
 _fig_bm = go.Figure()
 _fig_bm.add_trace(go.Bar(
     x=[b[0] for b in _benchmarks],
     y=[b[1] for b in _benchmarks],
     marker_color=[b[2] for b in _benchmarks],
-    text=[f"${b[1]}/t" for b in _benchmarks],
+    text=[f"A${b[1]:,.0f}/t" for b in _benchmarks],
     textposition="outside",
     name="Policy benchmarks",
 ))
@@ -444,11 +456,10 @@ _fig_bm.update_layout(
 )
 st.plotly_chart(_fig_bm, width="stretch")
 st.caption(
-    "Policy benchmarks: AU Safeguard Mechanism $30–75/t; EU ETS ~$75/t (2024); "
-    "IEA Net-Zero Scenario $130/t by 2030; net-zero consistent ~$150/t.  "
-    "A carbon price above this abatement cost makes green steel cost-competitive without other levers.  "
-    "Sources: BF-BOF costs — Steelonthenet (2026); TransitionZero (2022); IEA (2020). "
-    "Green steel model — first-principles methane pyrolysis + H₂ DRI/EAF."
+    "Benchmarks, A$/t CO₂e: Safeguard Mechanism credits ~A$38 (market, 2026) and the A$87.72 "
+    "cost containment price (2026-27, CER); IEA Net Zero 2030 price for advanced economies "
+    "US$140 at 0.70. Abatement cost = (LCOP − BF-BOF cost) ÷ CO₂ avoided vs worldsteel BF-BOF, "
+    "cradle-to-gate. Page 5 gives the same figure against gas DRI."
 )
 
 st.divider()

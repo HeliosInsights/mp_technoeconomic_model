@@ -27,7 +27,7 @@ NOT call it again:
 """
 from __future__ import annotations
 
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from dataclasses import dataclass
 
 from methane_catalytic_pyrolysis_model.economics.cashflow import CashflowAnalysis, CashflowParameters
@@ -587,6 +587,45 @@ def build_energy_balance(result: Dict[str, Any], cfg) -> Dict[str, Any]:
             ),
         ],
     }
+
+
+def run_dcf(ec: dict, cfg, steel_tpy: float,
+            steel_revenue_usd_yr: Optional[float] = None) -> CashflowAnalysis:
+    """Build the project DCF from a result's economics block.
+
+    Single definition shared by `enhance_result` (NPV/IRR/payback) and
+    `analysis/breakeven.py` (after-tax break-even price), so both see the same
+    cash-flow basis. `steel_revenue_usd_yr` overrides steel sales (A$/yr).
+
+    Basis, as built (review item 3, open): 2 construction years inside the
+    project life, 2 %/yr escalation on revenue and OPEX, 30 % tax with no
+    loss carry-forward, 10-year straight-line depreciation, 5 % working
+    capital, 10 % salvage — discounted at `cfg.discount_rate`, which is
+    labelled real. LCOP uses a real annuity with none of these.
+    """
+    disc_rate = getattr(cfg, 'discount_rate', DISCOUNT_RATE)
+    life_years = getattr(cfg, 'project_life_years', PROJECT_LIFETIME_YEARS)
+    cf_params = CashflowParameters(
+        project_life_years=life_years,
+        construction_years=2,
+        discount_rate=disc_rate,
+        tax_rate=0.30,
+        depreciation_years=10,
+        working_capital_percent=0.05,
+    )
+    if steel_revenue_usd_yr is None:
+        steel_revenue_usd_yr = ec['steel_revenue_usd_m_yr'] * 1e6
+    cf_engine = CashflowAnalysis(cf_params)
+    cf_engine.generate_cashflow(
+        capex=ec['total_capex_usd_m'] * 1e6,
+        annual_revenue=steel_revenue_usd_yr,
+        annual_opex=ec['total_opex_usd_m_yr'] * 1e6,
+        annual_production=steel_tpy,
+        byproduct_revenue=(
+            ec['graphite_revenue_usd_m_yr'] + ec['carbon_credit_revenue_usd_m_yr']
+        ) * 1e6,
+    )
+    return cf_engine
 
 
 def enhance_result(result: Dict[str, Any], cfg) -> Dict[str, Any]:
@@ -1203,27 +1242,7 @@ def enhance_result(result: Dict[str, Any], cfg) -> Dict[str, Any]:
     # subset and omitted `discount_rate` entirely until 2026-07-29, so this
     # silently fell back to the 8% constant and NPV/IRR/payback did not respond
     # to the discount rate at all while LCOP did.
-    disc_rate = getattr(cfg, 'discount_rate', DISCOUNT_RATE)
-    life_years = getattr(cfg, 'project_life_years', PROJECT_LIFETIME_YEARS)
-
-    cf_params = CashflowParameters(
-        project_life_years=life_years,
-        construction_years=2,
-        discount_rate=disc_rate,
-        tax_rate=0.30,
-        depreciation_years=10,
-        working_capital_percent=0.05,
-    )
-    cf_engine = CashflowAnalysis(cf_params)
-    cf_engine.generate_cashflow(
-        capex=ec['total_capex_usd_m'] * 1e6,
-        annual_revenue=ec['steel_revenue_usd_m_yr'] * 1e6,
-        annual_opex=ec['total_opex_usd_m_yr'] * 1e6,
-        annual_production=steel_tpy,
-        byproduct_revenue=(
-            ec['graphite_revenue_usd_m_yr'] + ec['carbon_credit_revenue_usd_m_yr']
-        ) * 1e6,
-    )
+    cf_engine = run_dcf(ec, cfg, steel_tpy)
 
     npv_usd = cf_engine.get_npv()
     try:
